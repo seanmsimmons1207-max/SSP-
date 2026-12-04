@@ -1,12 +1,4 @@
-Fixed the desktop version so you can click, type, and enter lines/inputs without getting blocked, and ensured player hit percentages, Good vs. Bad defender averages, similar defense averages, and AI matchup feedback render immediately on load.
-
-### What Was Fixed
-
-* **Immediate Player Hit % & Matchup Rendering:** Replaced the empty/blank `ocrTextArea` initial state with a live active slate evaluation on first load so every player row, anchor card, and AI leg card immediately shows **AI Hit %**, **Good Def / Bad Def Avg**, **Sim Def Avg**, and **Struct Proj**.
-* **Unblocked Clicking & Typing:** Removed any overlapping pointer captures or blocking logic, added safe `try/catch` guards around `localStorage` and network sync calls so a failed fetch or storage quota never freezes UI event listeners, and wrapped `Tesseract.js` in a safe timeout/fallback so pasting or typing works even if OCR is slow or offline.
-* **Today's Slate Default (`2026-12-04`):** Set the default active slate to **Friday, Dec 4, 2026** (`PHI @ ATL` at 6:00 PM CST and `SAS @ DAL` at 8:30 PM CST) with full interactive inputs for custom lines, tier buttons, contract prices (`¢`), `Actual` stat entry, and context protection.
-
-```html
+html
 <!DOCTYPE html>
 <html lang="en">
 <head>
