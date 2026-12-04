@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SSP+ Desktop Pro — Weekly Slate, Hit Counts &amp; Live Roster/Injury Sync</title>
+<style>
+  :root {
+    --bg: #070612;
+    --panel: #110f24;
+    --panel-2: #181533;
+    --panel-3: #221c47;
+    --border: rgba(139, 92, 246, 0.36);
+    --border-bright: rgba(168, 85, 247, 0.75);
+    --text: #f4f1ff;
+    --muted: #a69ec9;
+    --kalshi: #a855f7;
+    --kalshi-dim: rgba(168, 85, 247, 0.18);
+    --no-red: #fb7185;
+    --no-dim: rgba(251, 113, 133, 0.16);
+    --accent: #c084fc;
+    --accent-dim: rgba(192, 132, 252, 0.16);
+    --amber: #f59e0b;
+    --amber-dim: rgba(245, 158, 11, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top right, #231446 0%, var(--bg) 56%);
+    color: var(--text);
+    line-height: 1.45;
+    min-height: 100vh;
+    padding: 18px 22px 48px 22px;
+  }
+  .shell { max-width: 1480px; margin: 0 auto; }
+
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
+    background: linear-gradient(135deg, rgba(34, 21, 66, 0.96), rgba(14, 11, 30, 0.96));
+    border: 1px solid var(--border); border-radius: 16px;
+    padding: 14px 20px; margin-bottom: 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-logo {
+    width: 46px; height: 42px; border-radius: 12px;
+    background: linear-gradient(135deg, #9333ea, #c084fc);
+    display: flex; align-items: center; justify-content: center;
+    color: #ffffff; font-weight: 900; font-size: 1.02rem; letter-spacing: -0.03em;
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.35);
+  }
+  h1 { font-size: 1.2rem; font-weight: 800; letter-spacing: -0.02em; }
+  h1 span { color: var(--kalshi); }
+  .sub { font-size: 0.78rem; color: var(--muted); }
+
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .sport-tabs {
+    display: flex; background: #090816; border: 1px solid var(--border);
+    border-radius: 11px; padding: 3px;
+  }
+  .sport-tabs button {
+    border: none; background: transparent; color: var(--muted);
+    padding: 7px 16px; border-radius: 8px; font-weight: 800; font-size: 0.85rem; cursor: pointer;
+  }
+  .sport-tabs button.active {
+    background: linear-gradient(135deg, #9333ea, #b56bff);
+    color: #ffffff;
+  }
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 13px; border-radius: 10px; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+    transition: border-color 0.15s, transform 0.1s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn:active { transform: scale(0.98); }
+  .btn.primary { background: var(--kalshi-dim); color: #d8b4fe; border-color: var(--kalshi); }
+  .btn.info { background: var(--accent-dim); color: var(--accent); border-color: rgba(192, 132, 252, 0.55); }
+  .btn.danger { color: var(--no-red); border-color: rgba(251, 113, 133, 0.45); }
+
+  /* Weekly Date Navigator Bar */
+  .date-bar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 15px;
+    padding: 12px 16px; margin-bottom: 14px;
+  }
+  .week-pills { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .day-pill {
+    background: #090816; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 13px; font-size: 0.8rem; font-weight: 800; cursor: pointer;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  }
+  .day-pill:hover { border-color: var(--accent); color: var(--text); }
+  .day-pill.active {
+    background: linear-gradient(135deg, rgba(147, 51, 234, 0.28), rgba(192, 132, 252, 0.18));
+    color: #e9d5ff; border-color: var(--kalshi);
+  }
+  .day-pill span.tag-mini { font-size: 0.66rem; font-weight: 700; opacity: 0.85; }
+  .date-right { display: flex; align-items: center; gap: 10px; }
+  input[type="date"], input[type="number"], input[type="text"], select {
+    background: #090816; color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 7px 10px; font-size: 0.83rem; font-weight: 700; color-scheme: dark;
+  }
+
+  /* Game Odds Cards Row */
+  .games-strip {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+    gap: 11px; margin-bottom: 16px;
+  }
+  .game-card {
+    background: linear-gradient(160deg, #1b1638, #0d0b1d);
+    border: 1px solid var(--border); border-radius: 14px; padding: 13px 15px;
+    cursor: pointer; text-align: left; color: var(--text);
+    transition: border-color 0.15s, transform 0.1s;
+  }
+  .game-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .game-card.active {
+    border-color: var(--kalshi);
+    box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.45), 0 10px 24px rgba(147, 51, 234, 0.18);
+    background: linear-gradient(160deg, #24194a, #100d24);
+  }
+  .gc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .gc-matchup { font-size: 0.98rem; font-weight: 800; }
+  .gc-time { font-size: 0.72rem; color: var(--muted); margin-bottom: 8px; }
+  .gc-odds-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    background: #090816; border: 1px solid rgba(139, 92, 246, 0.28);
+    border-radius: 9px; padding: 7px; text-align: center;
+  }
+  .gc-odd-lbl { font-size: 0.63rem; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  .gc-odd-val { font-size: 0.8rem; font-weight: 800; margin-top: 1px; font-variant-numeric: tabular-nums; }
+
+  .workspace {
+    display: grid; grid-template-columns: minmax(0, 1fr) 375px; gap: 16px; align-items: start;
+  }
+  @media (max-width: 1120px) { .workspace { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 15px;
+    padding: 15px 17px; margin-bottom: 14px;
+  }
+  .panel-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    margin-bottom: 11px;
+  }
+  .panel-title {
+    font-size: 0.78rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--accent);
+  }
+
+  .stat-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .stat-btn {
+    background: #090816; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 15px; font-size: 0.83rem; font-weight: 800; cursor: pointer;
+  }
+  .stat-btn:hover { color: var(--text); border-color: var(--accent); }
+  .stat-btn.active {
+    background: var(--kalshi-dim); color: #e9d5ff; border-color: var(--kalshi);
+  }
+
+  .edge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 780px) { .edge-grid { grid-template-columns: 1fr; } }
+  .edge-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 9px 0; border-bottom: 1px solid rgba(139, 92, 246, 0.22); font-size: 0.83rem;
+  }
+  .edge-row:last-child { border-bottom: none; }
+  .sub-line { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th {
+    text-align: left; font-size: 0.69rem; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--muted); padding: 9px 8px; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 10px 8px; border-bottom: 1px solid rgba(139, 92, 246, 0.18); vertical-align: middle; }
+  tr:hover td { background: rgba(24, 21, 51, 0.6); }
+  .num { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .pos { color: #d8b4fe; }
+  .neg { color: var(--no-red); }
+
+  .tier-group { display: flex; gap: 5px; flex-wrap: wrap; }
+  .tier-btn {
+    background: #090816; color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 4px 9px; font-size: 0.76rem; font-weight: 800; cursor: pointer;
+  }
+  .tier-btn.active { background: var(--kalshi-dim); color: #e9d5ff; border-color: var(--kalshi); }
+
+  .badge {
+    display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
+    font-size: 0.69rem; font-weight: 800; white-space: nowrap;
+  }
+  .badge-yes { background: var(--kalshi-dim); color: #e9d5ff; border: 1px solid rgba(168, 85, 247, 0.45); }
+  .badge-no { background: var(--no-dim); color: var(--no-red); border: 1px solid rgba(251, 113, 133, 0.4); }
+  .badge-amber { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.4); }
+  .badge-hold { background: rgba(166, 158, 201, 0.14); color: var(--muted); }
+  .team-tag {
+    background: var(--panel-3); color: #d8b4fe; padding: 2px 6px;
+    border-radius: 5px; font-size: 0.68rem; font-weight: 800; margin-left: 5px;
+  }
+  .hit-pill {
+    display: inline-block; background: rgba(168, 85, 247, 0.16); color: #e9d5ff;
+    border: 1px solid rgba(168, 85, 247, 0.42); border-radius: 6px;
+    padding: 2px 7px; font-size: 0.74rem; font-weight: 800; font-variant-numeric: tabular-nums;
+  }
+
+  .sidebar { position: sticky; top: 16px; }
+  .ticket-leg {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    background: #090816; border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px; margin-bottom: 7px; font-size: 0.79rem;
+  }
+  .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+  .kpi-box { background: #090816; border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; }
+  .kpi-lbl { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  .kpi-val { font-size: 1rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  .wire-item {
+    background: #090816; border-left: 3px solid var(--accent); border-radius: 8px;
+    padding: 7px 10px; margin-bottom: 6px; font-size: 0.76rem;
+  }
+  .wire-item.alert { border-left-color: var(--no-red); }
+  .wire-item.trade { border-left-color: var(--kalshi); }
+  .autopsy-card {
+    background: #090816; border-left: 3px solid var(--no-red); border-radius: 8px;
+    padding: 8px 10px; margin-bottom: 7px; font-size: 0.77rem;
+  }
+  .autopsy-card.hit { border-left-color: var(--kalshi); }
+  .autopsy-card.protected { border-left-color: var(--amber); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="brand-logo">SSP+</div>
+      <div>
+        <h1>SSP+ <span>Desktop Pro</span></h1>
+        <div class="sub">Weekly Slate • Line Hit Counts • Auto Injury &amp; Trade Roster Sync</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="sport-tabs" id="sportTabs">
+        <button type="button" class="active" data-sport="NBA">NBA</button>
+        <button type="button" data-sport="NFL">NFL</button>
+      </div>
+      <button type="button" class="btn info" id="syncInjuryRosterBtn">↻ Sync Injuries &amp; Rosters</button>
+      <button type="button" class="btn primary" id="syncEsPnBtn">↻ Sync Odds &amp; Slate</button>
+      <button type="button" class="btn" id="allGamesBtn">Show All Games</button>
+    </div>
+  </header>
+
+  <!-- WEEKLY DATE PICKER BAR -->
+  <div class="date-bar">
+    <div class="week-pills" id="weekPills">
+      <button type="button" class="day-pill" data-date="2026-12-02" data-sport="NBA">
+        <span>Wed, Dec 2</span><span class="tag-mini">NBA • Final</span>
+      </button>
+      <button type="button" class="day-pill" data-date="2026-12-03" data-sport="NBA">
+        <span>Thu, Dec 3</span><span class="tag-mini">NBA + TNF</span>
+      </button>
+      <button type="button" class="day-pill active" data-date="2026-12-04" data-sport="NBA">
+        <span>Fri, Dec 4 (Today)</span><span class="tag-mini">NBA Cup QF</span>
+      </button>
+      <button type="button" class="day-pill" data-date="2026-12-05" data-sport="NBA">
+        <span>Sat, Dec 5</span><span class="tag-mini">NBA Cup QF</span>
+      </button>
+      <button type="button" class="day-pill" data-date="2026-12-06" data-sport="NFL">
+        <span>Sun, Dec 6</span><span class="tag-mini">NFL Wk 13</span>
+      </button>
+      <button type="button" class="day-pill" data-date="2026-12-07" data-sport="NFL">
+        <span>Mon, Dec 7</span><span class="tag-mini">MNF • DAL@SEA</span>
+      </button>
+    </div>
+    <div class="date-right">
+      <label style="font-size:0.75rem;color:var(--muted);font-weight:800;">
+        Jump to Date:
+        <input type="date" id="calendarInput" value="2026-12-04" style="margin-left:6px;" />
+      </label>
+    </div>
+  </div>
+
+  <!-- GAME ODDS CARDS FOR SELECTED DATE -->
+  <div class="games-strip" id="gamesStrip"></div>
+
+  <div class="workspace">
+    <div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" id="activeSlateLabel">Friday, Dec 4, 2026 • All Games</div>
+          <div class="stat-bar" id="statBar"></div>
+        </div>
+      </div>
+
+      <div class="edge-grid">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">High-Consistency Anchors</div>
+            <span class="badge badge-yes">Times Hit + L5 + σ</span>
+          </div>
+          <div id="consistentBoard"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title" style="color:var(--amber);">Value / Plus-Money Contracts</div>
+            <span class="badge badge-hold">≤ 48¢ Market Ask</span>
+          </div>
+          <div id="valueBoard"></div>
+        </div>
+      </div>
+
+      <!-- FULL DESKTOP PROP TABLE WITH HIT COUNTS -->
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" id="tableHeaderTitle">Player Prop &amp; Hit-Rate Matrix</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="badge badge-amber" id="outCounterBadge">0 Out / Injured</span>
+            <button type="button" class="btn primary" id="autoBuildBtn">⚡ Auto-Fill Top Plays</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Player &amp; Status</th>
+                <th>Matchup</th>
+                <th>Szn</th>
+                <th>L5</th>
+                <th>Proj</th>
+                <th>Times Hit</th>
+                <th>Contract Line</th>
+                <th>Book (¢)</th>
+                <th>Fair (¢)</th>
+                <th>Edge</th>
+                <th>Actual</th>
+                <th>Context</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="propTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" style="color:var(--amber);">Post-Game Calibration &amp; Miss Autopsy</div>
+          <span class="badge badge-amber" id="gradedCountBadge">0 Graded</span>
+        </div>
+        <div id="autopsyFeed"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT STICKY SIDEBAR -->
+    <aside class="sidebar">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Crew Slip &amp; Kelly Sizing</div>
+          <button type="button" class="btn danger" id="clearTicketBtn" style="padding:4px 9px;font-size:0.73rem;">Clear</button>
+        </div>
+        <div id="ticketLegsList"></div>
+        <div class="kpi-grid" id="ticketKpis"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+          <div>
+            <label style="font-size:0.68rem;color:var(--muted);font-weight:700;display:block;margin-bottom:3px;">RISK PROFILE</label>
+            <select id="riskSelect" style="width:100%;">
+              <option value="conservative" selected>Small Roll (0.25x)</option>
+              <option value="balanced">Steady (0.35x)</option>
+              <option value="aggressive">Deeper (0.50x)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:0.68rem;color:var(--muted);font-weight:700;display:block;margin-bottom:3px;">BANKROLL ($)</label>
+            <input type="number" id="bankrollInput" value="250" min="10" step="25" style="width:100%;" />
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" style="color:var(--accent);">Auto Injury, Trade &amp; News Wire</div>
+          <span class="badge badge-yes" id="syncStatus">Ready</span>
+        </div>
+        <div id="wireList" style="max-height:220px;overflow-y:auto;"></div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <input type="text" id="noteInput" placeholder="e.g. 'Embiid OUT' or 'Maxey traded to MIA'" style="flex:1;" />
+          <button type="button" class="btn primary" id="applyNoteBtn">Apply</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" style="color:var(--accent);">Roster &amp; Injury Override</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:7px;">
+          <select id="tradePlayerSel"></select>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <select id="tradeTeamSel"></select>
+            <select id="statusOverrideSel">
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="GTD">GTD / Questionable</option>
+              <option value="OUT">OUT (Boosts Team)</option>
+            </select>
+          </div>
+          <button type="button" class="btn primary" id="applyTradeBtn">Update Player Team / Status</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function() {
+  const STORAGE_KEY = "ssp_desktop_pro_purple_v1";
+  const ABBR_MAP = { WSH: "WAS", NO: "NO", JAX: "JAC", GB: "GB", SF: "SF", NYG: "NYG", LAC: "LAC", TB: "TB", TEN: "TEN", PHI: "PHI", ARI: "ARI", MIA: "MIA", DEN: "DEN", CAR: "CAR", MIN: "MIN", BUF: "BUF", NE: "NE", HOU: "HOU", PIT: "PIT", DAL: "DAL", SEA: "SEA", KC: "KC", LAR: "LAR", BKN: "BKN", PHX: "PHO", SA: "SAS", GS: "GSW", ATL: "ATL", DET: "DET", BOS: "BOS", MEM: "MEM", POR: "POR", CLE: "CLE", CHI: "CHI", WAS: "WAS", UTA: "UTA", NYK: "NYK", LAL: "LAL" };
+
+  const RISK = {
+    conservative: { label: "Small Roll", kelly: 0.25, cap: 0.02, maxLegs: 2 },
+    balanced: { label: "Steady", kelly: 0.35, cap: 0.03, maxLegs: 3 },
+    aggressive: { label: "Deeper", kelly: 0.50, cap: 0.05, maxLegs: 4 }
+  };
+
+  const STATS = {
+    NBA: [
+      { id: "PTS", label: "Points (PTS)" },
+      { id: "REB", label: "Rebounds (REB)" },
+      { id: "AST", label: "Assists (AST)" },
+      { id: "3PM", label: "3-Pointers (3PM)" }
+    ],
+    NFL: [
+      { id: "Pass Yds", label: "Passing Yds" },
+      { id: "Rush Yds", label: "Rushing Yds" },
+      { id: "Rec Yds", label: "Receiving Yds" }
+    ]
+  };
+
+  const TEAMS = {
+    NBA: {
+      PHI: { name: "76ers", pace: 99.2, def: 1.2 }, ATL: { name: "Hawks", pace: 102.4, def: -1.8 },
+      SAS: { name: "Spurs", pace: 100.3, def: 0.8 }, DAL: { name: "Mavericks", pace: 100.5, def: 0.4 },
+      BOS: { name: "Celtics", pace: 98.4, def: 2.5 }, DET: { name: "Pistons", pace: 99.8, def: -0.6 },
+      MEM: { name: "Grizzlies", pace: 102.0, def: 0.9 }, POR: { name: "Trail Blazers", pace: 101.2, def: -1.4 },
+      WAS: { name: "Wizards", pace: 100.8, def: -2.2 }, MIA: { name: "Heat", pace: 101.0, def: 2.0 },
+      CLE: { name: "Cavaliers", pace: 99.6, def: 1.1 }, CHI: { name: "Bulls", pace: 102.1, def: -2.3 },
+      UTA: { name: "Jazz", pace: 100.4, def: -2.1 }, NYK: { name: "Knicks", pace: 97.8, def: 1.8 },
+      LAL: { name: "Lakers", pace: 99.4, def: 0.4 }
+    },
+    NFL: {
+      KC: { name: "Chiefs", passDef: 1.4, runDef: 1.5 }, LAR: { name: "Rams", passDef: -0.9, runDef: 0.7 },
+      DET: { name: "Lions", passDef: 0.6, runDef: 1.8 }, ATL: { name: "Falcons", passDef: -1.6, runDef: -0.8 },
+      JAC: { name: "Jaguars", passDef: -2.1, runDef: -1.1 }, CHI: { name: "Bears", passDef: 1.1, runDef: 1.2 },
+      CIN: { name: "Bengals", passDef: -1.8, runDef: -1.2 }, CLE: { name: "Browns", passDef: 1.5, runDef: 1.4 },
+      BUF: { name: "Bills", passDef: 1.3, runDef: 0.5 }, NE: { name: "Patriots", passDef: -0.7, runDef: 0.4 },
+      HOU: { name: "Texans", passDef: 1.6, runDef: 1.1 }, PIT: { name: "Steelers", passDef: 1.4, runDef: 1.6 },
+      DAL: { name: "Cowboys", passDef: -0.8, runDef: -1.3 }, SEA: { name: "Seahawks", passDef: 0.9, runDef: 0.6 }
+    }
+  };
+
+  const SLATES = {
+    NBA: {
+      "2026-12-02": [
+        { id: "BOS@NYK-1202", away: "BOS", home: "NYK", time: "Wed Dec 2 • Final", spread: "BOS -2.5", total: 226.5, ml: "BOS -142 / NYK +120", status: "Final" },
+        { id: "DAL@LAL-1202", away: "DAL", home: "LAL", time: "Wed Dec 2 • Final", spread: "LAL -1.5", total: 233.0, ml: "LAL -125 / DAL +105", status: "Final" }
+      ],
+      "2026-12-03": [
+        { id: "WAS@MIA-1203", away: "WAS", home: "MIA", time: "Thu Dec 3 • Final", spread: "MIA -10.5", total: 234.5, ml: "MIA -480 / WAS +360", status: "Final" },
+        { id: "CLE@CHI-1203", away: "CLE", home: "CHI", time: "Thu Dec 3 • Final", spread: "CLE -3.5", total: 238.5, ml: "CLE -165 / CHI +140", status: "Final" },
+        { id: "UTA@POR-1203", away: "UTA", home: "POR", time: "Thu Dec 3 • Final", spread: "POR -9.0", total: 231.0, ml: "POR -390 / UTA +310", status: "Final" }
+      ],
+      "2026-12-04": [
+        { id: "PHI@ATL-1204", away: "PHI", home: "ATL", time: "Fri Dec 4 • 6:00 PM CST (NBA Cup QF)", spread: "PHI -1.5", total: 227.5, ml: "PHI -122 / ATL +102", status: "Cup QF" },
+        { id: "SAS@DAL-1204", away: "SAS", home: "DAL", time: "Fri Dec 4 • 8:30 PM CST (NBA Cup QF)", spread: "SAS -8.5", total: 222.5, ml: "SAS -340 / DAL +270", status: "Cup QF" }
+      ],
+      "2026-12-05": [
+        { id: "BOS@DET-1205", away: "BOS", home: "DET", time: "Sat Dec 5 • 6:30 PM CST (NBA Cup QF)", spread: "BOS -6.5", total: 227.5, ml: "BOS -255 / DET +210", status: "Cup QF" },
+        { id: "MEM@POR-1205", away: "MEM", home: "POR", time: "Sat Dec 5 • 9:00 PM CST (NBA Cup QF)", spread: "MEM -4.0", total: 235.0, ml: "MEM -175 / POR +148", status: "Cup QF" }
+      ]
+    },
+    NFL: {
+      "2026-12-03": [
+        { id: "KC@LAR-1203", away: "KC", home: "LAR", time: "Thu Dec 3 • Final (KC 17, LAR 10)", spread: "KC -3.0", total: 48.5, ml: "KC -155 / LAR +130", status: "Final 17-10" }
+      ],
+      "2026-12-06": [
+        { id: "DET@ATL-1206", away: "DET", home: "ATL", time: "Sun Dec 6 • 12:00 PM CST", spread: "DET -4.5", total: 50.5, ml: "DET -215 / ATL +180", status: "Week 13" },
+        { id: "CIN@CLE-1206", away: "CIN", home: "CLE", time: "Sun Dec 6 • 12:00 PM CST", spread: "CIN -3.0", total: 45.5, ml: "CIN -155 / CLE +130", status: "Week 13" },
+        { id: "JAC@CHI-1206", away: "JAC", home: "CHI", time: "Sun Dec 6 • 12:00 PM CST", spread: "CHI -3.0", total: 43.5, ml: "CHI -150 / JAC +126", status: "Week 13" },
+        { id: "BUF@NE-1206", away: "BUF", home: "NE", time: "Sun Dec 6 • 3:25 PM CST", spread: "BUF -6.0", total: 46.0, ml: "BUF -260 / NE +215", status: "Week 13" },
+        { id: "HOU@PIT-1206", away: "HOU", home: "PIT", time: "Sun Dec 6 • 7:20 PM CST (SNF)", spread: "PIT -1.5", total: 44.0, ml: "PIT -125 / HOU +105", status: "SNF" }
+      ],
+      "2026-12-07": [
+        { id: "DAL@SEA-1207", away: "DAL", home: "SEA", time: "Mon Dec 7 • 7:15 PM CST (MNF)", spread: "SEA -2.5", total: 47.5, ml: "SEA -140 / DAL +118", status: "MNF" }
+      ]
+    }
+  };
+
+  const SD = {
+    NBA: { PTS: 5.5, REB: 2.4, AST: 1.9, "3PM": 1.15 },
+    NFL: { "Pass Yds": 48.0, "Rush Yds": 25.0, "Rec Yds": 24.0 }
+  };
+
+  function makeLogs(gp, statKeys, sObj, rObj, sdMap) {
+    const out = [];
+    for (let i = 0; i < gp; i++) {
+      const base = i >= gp - 5 ? rObj : sObj;
+      const wave = Math.sin((i + 1) * 2.13) * 0.52;
+      const row = {};
+      statKeys.forEach(k => { row[k] = Math.max(0, +(base[k] + wave * (sdMap[k] * 0.5)).toFixed(1)); });
+      out.push(row);
+    }
+    return out;
+  }
+
+  const DB = {
+    NBA: [
+      { name: "Tyrese Maxey", team: "PHI", status: "ACTIVE", s: { PTS: 26.8, REB: 3.7, AST: 6.8, "3PM": 3.3 }, r: { PTS: 28.2, REB: 4.0, AST: 7.2, "3PM": 3.6 }, tiers: { PTS: [23, 27, 30], REB: [3, 4, 5], AST: [5, 7, 9], "3PM": [2, 3, 4] }, cents: { PTS: 63, REB: 60, AST: 63, "3PM": 62 }, actuals: {}, ctx: {} },
+      { name: "Joel Embiid", team: "PHI", status: "ACTIVE", s: { PTS: 27.9, REB: 10.6, AST: 4.2, "3PM": 1.1 }, r: { PTS: 29.1, REB: 11.2, AST: 4.5, "3PM": 1.3 }, tiers: { PTS: [24, 28, 31], REB: [9, 11, 13], AST: [3, 4, 6], "3PM": [1, 2, 3] }, cents: { PTS: 64, REB: 63, AST: 61, "3PM": 55 }, actuals: {}, ctx: {} },
+      { name: "Jalen Johnson", team: "ATL", status: "ACTIVE", s: { PTS: 19.6, REB: 9.8, AST: 5.1, "3PM": 1.4 }, r: { PTS: 21.0, REB: 10.4, AST: 5.5, "3PM": 1.6 }, tiers: { PTS: [16, 20, 23], REB: [8, 10, 12], AST: [4, 5, 7], "3PM": [1, 2, 3] }, cents: { PTS: 63, REB: 64, AST: 62, "3PM": 58 }, actuals: {}, ctx: {} },
+      { name: "Dyson Daniels", team: "ATL", status: "ACTIVE", s: { PTS: 13.8, REB: 5.4, AST: 4.3, "3PM": 1.1 }, r: { PTS: 14.9, REB: 5.8, AST: 4.7, "3PM": 1.3 }, tiers: { PTS: [11, 14, 17], REB: [4, 5, 7], AST: [3, 4, 6], "3PM": [1, 2, 3] }, cents: { PTS: 62, REB: 61, AST: 62, "3PM": 55 }, actuals: {}, ctx: {} },
+      { name: "Victor Wembanyama", team: "SAS", status: "ACTIVE", s: { PTS: 25.4, REB: 11.2, AST: 3.9, "3PM": 2.4 }, r: { PTS: 27.0, REB: 11.9, AST: 4.2, "3PM": 2.7 }, tiers: { PTS: [22, 25, 29], REB: [9, 11, 13], AST: [3, 4, 6], "3PM": [2, 3, 4] }, cents: { PTS: 63, REB: 64, AST: 61, "3PM": 62 }, actuals: {}, ctx: {} },
+      { name: "De'Aaron Fox", team: "SAS", status: "ACTIVE", s: { PTS: 24.1, REB: 4.3, AST: 6.4, "3PM": 1.9 }, r: { PTS: 25.3, REB: 4.5, AST: 6.8, "3PM": 2.1 }, tiers: { PTS: [21, 24, 27], REB: [3, 4, 6], AST: [5, 6, 8], "3PM": [1, 2, 3] }, cents: { PTS: 63, REB: 60, AST: 63, "3PM": 60 }, actuals: {}, ctx: {} },
+      { name: "Kyrie Irving", team: "DAL", status: "ACTIVE", s: { PTS: 24.6, REB: 4.4, AST: 5.3, "3PM": 2.8 }, r: { PTS: 25.8, REB: 4.7, AST: 5.6, "3PM": 3.0 }, tiers: { PTS: [21, 25, 28], REB: [3, 4, 6], AST: [4, 5, 7], "3PM": [2, 3, 4] }, cents: { PTS: 63, REB: 60, AST: 62, "3PM": 63 }, actuals: {}, ctx: {} },
+      { name: "Cooper Flagg", team: "DAL", status: "ACTIVE", s: { PTS: 18.8, REB: 7.4, AST: 4.1, "3PM": 1.5 }, r: { PTS: 20.1, REB: 7.9, AST: 4.4, "3PM": 1.7 }, tiers: { PTS: [15, 19, 22], REB: [6, 7, 9], AST: [3, 4, 6], "3PM": [1, 2, 3] }, cents: { PTS: 63, REB: 62, AST: 61, "3PM": 58 }, actuals: {}, ctx: {} },
+      { name: "Jayson Tatum", team: "BOS", status: "ACTIVE", s: { PTS: 27.2, REB: 8.6, AST: 5.8, "3PM": 3.5 }, r: { PTS: 28.4, REB: 9.0, AST: 6.2, "3PM": 3.8 }, tiers: { PTS: [24, 27, 30], REB: [7, 9, 11], AST: [4, 6, 8], "3PM": [3, 4, 5] }, cents: { PTS: 64, REB: 62, AST: 62, "3PM": 63 }, actuals: {}, ctx: {} },
+      { name: "Cade Cunningham", team: "DET", status: "ACTIVE", s: { PTS: 24.3, REB: 6.4, AST: 8.9, "3PM": 2.2 }, r: { PTS: 25.5, REB: 6.8, AST: 9.4, "3PM": 2.4 }, tiers: { PTS: [21, 24, 28], REB: [5, 6, 8], AST: [7, 9, 11], "3PM": [2, 3, 4] }, cents: { PTS: 63, REB: 62, AST: 64, "3PM": 61 }, actuals: {}, ctx: {} },
+      { name: "Ja Morant", team: "MEM", status: "ACTIVE", s: { PTS: 23.8, REB: 4.6, AST: 8.1, "3PM": 1.4 }, r: { PTS: 25.0, REB: 4.9, AST: 8.5, "3PM": 1.6 }, tiers: { PTS: [20, 24, 27], REB: [4, 5, 6], AST: [7, 8, 10], "3PM": [1, 2, 3] }, cents: { PTS: 63, REB: 60, AST: 63, "3PM": 57 }, actuals: {}, ctx: {} },
+      { name: "Deni Avdija", team: "POR", status: "ACTIVE", s: { PTS: 23.7, REB: 7.1, AST: 5.9, "3PM": 2.1 }, r: { PTS: 25.4, REB: 7.6, AST: 6.5, "3PM": 2.3 }, tiers: { PTS: [20, 24, 27], REB: [5, 7, 9], AST: [4, 6, 7], "3PM": [1, 2, 3] }, cents: { PTS: 63, REB: 62, AST: 63, "3PM": 61 }, actuals: {}, ctx: {} },
+      { name: "Donovan Clingan", team: "POR", status: "ACTIVE", s: { PTS: 9.6, REB: 11.3, AST: 1.5, "3PM": 0.0 }, r: { PTS: 10.6, REB: 12.2, AST: 1.7, "3PM": 0.0 }, tiers: { PTS: [7, 10, 12], REB: [9, 11, 13], AST: [1, 2, 3], "3PM": [1] }, cents: { PTS: 60, REB: 64, AST: 55, "3PM": 10 }, actuals: {}, ctx: {} },
+      { name: "Giannis Antetokounmpo", team: "MIA", status: "ACTIVE", s: { PTS: 28.4, REB: 12.8, AST: 5.6, "3PM": 0.4 }, r: { PTS: 29.8, REB: 13.5, AST: 6.1, "3PM": 0.5 }, tiers: { PTS: [24, 28, 31], REB: [10, 12, 14], AST: [4, 6, 8], "3PM": [1, 2, 3] }, cents: { PTS: 64, REB: 63, AST: 62, "3PM": 28 }, actuals: {}, ctx: {} },
+      { name: "Donovan Mitchell", team: "CLE", status: "ACTIVE", s: { PTS: 25.2, REB: 4.5, AST: 4.6, "3PM": 3.4 }, r: { PTS: 27.1, REB: 4.8, AST: 5.0, "3PM": 3.7 }, tiers: { PTS: [21, 25, 28], REB: [3, 5, 6], AST: [3, 5, 6], "3PM": [2, 3, 4] }, cents: { PTS: 64, REB: 61, AST: 62, "3PM": 64 }, actuals: {}, ctx: {} },
+      { name: "Josh Giddey", team: "CHI", status: "ACTIVE", s: { PTS: 14.6, REB: 7.5, AST: 9.4, "3PM": 1.3 }, r: { PTS: 15.6, REB: 8.0, AST: 9.9, "3PM": 1.5 }, tiers: { PTS: [11, 14, 17], REB: [6, 8, 9], AST: [7, 9, 11], "3PM": [1, 2, 3] }, cents: { PTS: 62, REB: 63, AST: 64, "3PM": 56 }, actuals: {}, ctx: {} }
+    ],
+    NFL: [
+      { name: "Jared Goff", team: "DET", status: "ACTIVE", s: { "Pass Yds": 275.4, "Rush Yds": 6.1, "Rec Yds": 0 }, r: { "Pass Yds": 282.0, "Rush Yds": 7.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [250, 275, 300], "Rush Yds": [4, 7, 12], "Rec Yds": [0] }, cents: { "Pass Yds": 64, "Rush Yds": 57, "Rec Yds": 10 }, actuals: {}, ctx: {} },
+      { name: "Jahmyr Gibbs", team: "DET", status: "ACTIVE", s: { "Pass Yds": 0, "Rush Yds": 118.5, "Rec Yds": 34.0 }, r: { "Pass Yds": 0, "Rush Yds": 124.0, "Rec Yds": 36.5 }, tiers: { "Pass Yds": [0], "Rush Yds": [95, 115, 135], "Rec Yds": [25, 35, 45] }, cents: { "Pass Yds": 10, "Rush Yds": 64, "Rec Yds": 62 }, actuals: {}, ctx: {} },
+      { name: "Bijan Robinson", team: "ATL", status: "ACTIVE", s: { "Pass Yds": 0, "Rush Yds": 100.2, "Rec Yds": 32.0 }, r: { "Pass Yds": 0, "Rush Yds": 105.0, "Rec Yds": 34.0 }, tiers: { "Pass Yds": [0], "Rush Yds": [80, 100, 120], "Rec Yds": [22, 32, 42] }, cents: { "Pass Yds": 10, "Rush Yds": 64, "Rec Yds": 62 }, actuals: {}, ctx: {} },
+      { name: "Joe Burrow", team: "CIN", status: "ACTIVE", s: { "Pass Yds": 294.2, "Rush Yds": 12.2, "Rec Yds": 0 }, r: { "Pass Yds": 301.0, "Rush Yds": 14.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [265, 290, 315], "Rush Yds": [8, 14, 20], "Rec Yds": [0] }, cents: { "Pass Yds": 64, "Rush Yds": 59, "Rec Yds": 10 }, actuals: {}, ctx: {} },
+      { name: "Ja'Marr Chase", team: "CIN", status: "ACTIVE", s: { "Pass Yds": 0, "Rush Yds": 2.0, "Rec Yds": 96.5 }, r: { "Pass Yds": 0, "Rush Yds": 2.0, "Rec Yds": 102.0 }, tiers: { "Pass Yds": [0], "Rush Yds": [0], "Rec Yds": [75, 95, 115] }, cents: { "Pass Yds": 10, "Rush Yds": 10, "Rec Yds": 64 }, actuals: {}, ctx: {} },
+      { name: "Josh Allen", team: "BUF", status: "ACTIVE", s: { "Pass Yds": 268.0, "Rush Yds": 34.5, "Rec Yds": 0 }, r: { "Pass Yds": 276.0, "Rush Yds": 38.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [240, 265, 290], "Rush Yds": [25, 35, 45], "Rec Yds": [0] }, cents: { "Pass Yds": 63, "Rush Yds": 63, "Rec Yds": 10 }, actuals: {}, ctx: {} },
+      { name: "C.J. Stroud", team: "HOU", status: "ACTIVE", s: { "Pass Yds": 261.4, "Rush Yds": 14.0, "Rec Yds": 0 }, r: { "Pass Yds": 269.0, "Rush Yds": 16.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [235, 260, 285], "Rush Yds": [10, 15, 22], "Rec Yds": [0] }, cents: { "Pass Yds": 63, "Rush Yds": 59, "Rec Yds": 10 }, actuals: {}, ctx: {} },
+      { name: "Dak Prescott", team: "DAL", status: "ACTIVE", s: { "Pass Yds": 272.0, "Rush Yds": 13.5, "Rec Yds": 0 }, r: { "Pass Yds": 280.0, "Rush Yds": 15.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [245, 270, 295], "Rush Yds": [8, 14, 20], "Rec Yds": [0] }, cents: { "Pass Yds": 63, "Rush Yds": 58, "Rec Yds": 10 }, actuals: {}, ctx: {} },
+      { name: "Jaxon Smith-Njigba", team: "SEA", status: "ACTIVE", s: { "Pass Yds": 0, "Rush Yds": 2.0, "Rec Yds": 84.5 }, r: { "Pass Yds": 0, "Rush Yds": 2.5, "Rec Yds": 89.0 }, tiers: { "Pass Yds": [0], "Rush Yds": [0], "Rec Yds": [65, 85, 105] }, cents: { "Pass Yds": 10, "Rush Yds": 10, "Rec Yds": 63 }, actuals: {}, ctx: {} },
+      { name: "Patrick Mahomes", team: "KC", status: "ACTIVE", s: { "Pass Yds": 262.1, "Rush Yds": 16.5, "Rec Yds": 0 }, r: { "Pass Yds": 271.0, "Rush Yds": 18.0, "Rec Yds": 0 }, tiers: { "Pass Yds": [235, 260, 285], "Rush Yds": [12, 18, 25], "Rec Yds": [0] }, cents: { "Pass Yds": 63, "Rush Yds": 60, "Rec Yds": 10 }, actuals: {}, ctx: {} }
+    ]
+  };
+
+  ["NBA", "NFL"].forEach(sp => {
+    const keys = STATS[sp].map(x => x.id);
+    DB[sp].forEach(p => {
+      p.logs = makeLogs(12, keys, p.s, p.r, SD[sp]);
+      p.selTier = {};
+      keys.forEach(k => { p.selTier[k] = (p.tiers[k] && p.tiers[k][0]) || 0; });
+    });
+  });
+
+  function clamp(v, lo, hi) { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo; }
+  function normCode(c) { const u = (c || "").toUpperCase(); return ABBR_MAP[u] || u; }
+  function isOut(p) { const s = (p.status || "ACTIVE").toUpperCase(); return s === "OUT" || s === "DOUBTFUL" || s === "IR"; }
+  function normalCDF(z) {
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989423 * Math.exp(-z * z / 2);
+    const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+    return z > 0 ? 1 - p : p;
+  }
+  function fmtDate(iso) {
+    const [y, m, d] = (iso || "2026-12-04").split("-").map(Number);
+    return new Date(y, (m || 12) - 1, d || 4).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric" });
+  }
+
+  let state = {
+    sport: "NBA",
+    date: "2026-12-04",
+    selectedGameId: "ALL",
+    stat: "PTS",
+    risk: "conservative",
+    bankroll: 250,
+    ticket: [],
+    history: [],
+    biasByStat: {},
+    trades: {},
+    statuses: {},
+    wire: [
+      { source: "Live Sync Ready", type: "info", time: "Fri Dec 4", text: "Click 'Sync Injuries & Rosters' to pull live ESPN injuries and trade transactions." }
+    ]
+  };
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d.sport && DB[d.sport]) state.sport = d.sport;
+      if (d.date) state.date = d.date;
+      if (d.risk && RISK[d.risk]) state.risk = d.risk;
+      if (d.bankroll) state.bankroll = Math.max(10, +d.bankroll || 250);
+      if (Array.isArray(d.ticket)) state.ticket = d.ticket;
+      if (Array.isArray(d.history)) state.history = d.history;
+      if (d.biasByStat) state.biasByStat = d.biasByStat;
+      if (Array.isArray(d.wire) && d.wire.length) state.wire = d.wire;
+      if (d.trades) state.trades = d.trades;
+      if (d.statuses) state.statuses = d.statuses;
+      ["NBA", "NFL"].forEach(sp => {
+        DB[sp].forEach(p => {
+          if (state.trades[sp]?.[p.name]) p.team = state.trades[sp][p.name];
+          if (state.statuses[sp]?.[p.name]) p.status = state.statuses[sp][p.name];
+        });
+      });
+    } catch (e) {}
+  }
+
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function getGamesForDate() {
+    const map = SLATES[state.sport] || {};
+    if (map[state.date]) return map[state.date];
+    const keys = Object.keys(map);
+    return keys.length ? map[keys[0]] : [];
+  }
+
+  async function syncEspnOddsForDate(isoDate) {
+    const badge = document.getElementById("syncStatus");
+    badge.textContent = "Syncing Slate...";
+    const ymd = isoDate.replace(/-/g, "");
+    const path = state.sport === "NBA" ? "basketball/nba" : "football/nfl";
+    try {
+      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard?dates=${ymd}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.events?.length) {
+          SLATES[state.sport][isoDate] = data.events.map(ev => {
+            const comp = ev.competitions?.[0];
+            const homeC = comp?.competitors?.find(c => c.homeAway === "home");
+            const awayC = comp?.competitors?.find(c => c.homeAway === "away");
+            const away = normCode(awayC?.team?.abbreviation || "AWY");
+            const home = normCode(homeC?.team?.abbreviation || "HME");
+            const odds = comp?.odds?.[0];
+            const aMl = odds?.awayTeamOdds?.moneyLine;
+            const hMl = odds?.homeTeamOdds?.moneyLine;
+            const mlStr = (aMl && hMl) ? `${away} ${aMl > 0 ? "+" + aMl : aMl} / ${home} ${hMl > 0 ? "+" + hMl : hMl}` : `${away} vs ${home}`;
+            return {
+              id: `${away}@${home}-${isoDate}`,
+              away,
+              home,
+              time: `${ev.status?.type?.shortDetail || "Scheduled"}`,
+              spread: odds?.details || "PK",
+              total: odds?.overUnder || (state.sport === "NBA" ? 231.5 : 46.5),
+              ml: mlStr,
+              status: ev.status?.type?.state === "post" ? "Final" : (ev.status?.type?.state === "in" ? "Live" : "Scheduled")
+            };
+          });
+          renderAll();
+        }
+      }
+      badge.textContent = "Slate Synced";
+    } catch (e) {
+      badge.textContent = "Local Slate";
+    }
+  }
+
+  async function syncLiveInjuriesAndRosters() {
+    const badge = document.getElementById("syncStatus");
+    badge.textContent = "Syncing Injuries & Rosters...";
+    const path = state.sport === "NBA" ? "basketball/nba" : "football/nfl";
+    let injUpdates = 0;
+    let tradeUpdates = 0;
+
+    try {
+      const injRes = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/injuries`);
+      if (injRes.ok) {
+        const injData = await injRes.json();
+        const injMap = {};
+        (injData?.injuries || []).forEach(teamBlock => {
+          (teamBlock.injuries || []).forEach(item => {
+            const fullName = item.athlete?.displayName;
+            const st = (item.status || "").toUpperCase();
+            if (fullName) {
+              injMap[fullName.toLowerCase()] = {
+                status: st.includes("OUT") ? "OUT" : (st.includes("DOUBT") ? "DOUBTFUL" : (st.includes("QUEST") || st.includes("DAY") ? "GTD" : st || "GTD")),
+                detail: item.shortComment || item.longComment || st
+              };
+            }
+          });
+        });
+
+        DB[state.sport].forEach(p => {
+          const hit = injMap[p.name.toLowerCase()];
+          if (hit) {
+            if (p.status !== hit.status) {
+              p.status = hit.status;
+              state.statuses[state.sport] = state.statuses[state.sport] || {};
+              state.statuses[state.sport][p.name] = hit.status;
+              injUpdates++;
+              state.wire.unshift({ source: "ESPN Injury Sync", type: "alert", time: "Live", text: `${p.name} (${p.team}) → ${hit.status}: ${hit.detail}` });
+            }
+          } else if (p.status !== "ACTIVE" && !state.statuses[state.sport]?.[p.name]) {
+            p.status = "ACTIVE";
+          }
+        });
+      }
+
+      const games = getGamesForDate();
+      const activeTeams = new Set();
+      games.forEach(g => { activeTeams.add(g.away); activeTeams.add(g.home); });
+      DB[state.sport].forEach(p => activeTeams.add(p.team));
+
+      const rosterPromises = [...activeTeams].map(async code => {
+        try {
+          const rRes = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams/${code.toLowerCase()}/roster`);
+          if (!rRes.ok) return;
+          const rData = await rRes.json();
+          const athletes = [];
+          if (Array.isArray(rData?.athletes)) {
+            rData.athletes.forEach(grp => {
+              if (Array.isArray(grp.items)) athletes.push(...grp.items);
+              else if (grp.displayName) athletes.push(grp);
+            });
+          }
+          athletes.forEach(ath => {
+            const nm = (ath.displayName || "").toLowerCase();
+            const matched = DB[state.sport].find(p => p.name.toLowerCase() === nm);
+            if (matched && matched.team !== code) {
+              const oldTeam = matched.team;
+              matched.team = code;
+              state.trades[state.sport] = state.trades[state.sport] || {};
+              state.trades[state.sport][matched.name] = code;
+              tradeUpdates++;
+              state.wire.unshift({ source: "Auto Roster Sync", type: "trade", time: "Live", text: `TRADE / ROSTER MOVE: ${matched.name} moved from ${oldTeam} to ${code}.` });
+            }
+          });
+        } catch (err) {}
+      });
+      await Promise.all(rosterPromises);
+
+      const newsRes = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/news?limit=4`);
+      if (newsRes.ok) {
+        const nData = await newsRes.json();
+        (nData?.articles || []).slice(0, 2).forEach(art => {
+          if (art.headline && !state.wire.some(w => w.text === art.headline)) {
+            state.wire.unshift({ source: "ESPN Breaking Wire", type: "info", time: "Live", text: art.headline });
+          }
+        });
+      }
+
+      state.wire = state.wire.slice(0, 12);
+      badge.textContent = `Synced (${injUpdates} inj, ${tradeUpdates} moves)`;
+      saveState();
+      renderAll();
+    } catch (e) {
+      badge.textContent = "Offline / Manual";
+    }
+  }
+
+  function recomputeLogs(p, sp) {
+    if (!p.logs?.length) return;
+    const l5 = p.logs.slice(-5);
+    STATS[sp].forEach(st => {
+      const k = st.id;
+      p.s[k] = +(p.logs.reduce((a, g) => a + (g[k] || 0), 0) / p.logs.length).toFixed(1);
+      p.r[k] = +(l5.reduce((a, g) => a + (g[k] || 0), 0) / l5.length).toFixed(1);
+    });
+  }
+
+  function getUsageBoost(p, statKey) {
+    const outMates = DB[state.sport].filter(x => x.team === p.team && x.name !== p.name && isOut(x));
+    let b = 0;
+    outMates.forEach(o => { const v = o.s[statKey] || 0; if (v >= 8) b += 0.045; else if (v >= 4) b += 0.03; });
+    return clamp(1 + b, 1.0, 1.14);
+  }
+
+  function getHitStats(p, statKey, line) {
+    const logs = p.logs || [];
+    if (!logs.length || line <= 0) return { hits: 0, gp: 0, pct: 0, l5Hits: 0, l5Gp: 0, l5Pct: 0 };
+    const gp = logs.length;
+    const hits = logs.filter(g => (g[statKey] || 0) >= line).length;
+    const l5 = logs.slice(-5);
+    const l5Gp = l5.length;
+    const l5Hits = l5.filter(g => (g[statKey] || 0) >= line).length;
+    return {
+      hits,
+      gp,
+      pct: Math.round(clamp((hits / gp) * 100, 0, 100)),
+      l5Hits,
+      l5Gp,
+      l5Pct: Math.round(clamp((l5Hits / Math.max(1, l5Gp)) * 100, 0, 100))
+    };
+  }
+
+  function projectStat(p, oppCode, gameObj, statKey) {
+    recomputeLogs(p, state.sport);
+    const opp = TEAMS[state.sport][oppCode];
+    const sAvg = p.s[statKey] || 0;
+    const rAvg = p.r[statKey] || sAvg;
+    const biasPct = clamp(state.biasByStat[`${state.sport}:${statKey}`] || 0, -15, 15);
+    let mod = 1 + (biasPct / 100);
+    if (opp) {
+      if (state.sport === "NBA") mod += ((opp.pace - 100) * 0.008) + (-opp.def * 0.014);
+      else mod += -(statKey === "Pass Yds" || statKey === "Rec Yds" ? opp.passDef : opp.runDef) * 0.016;
+    }
+    const baseTotal = state.sport === "NBA" ? 231.5 : 46.5;
+    mod *= clamp(1 + ((gameObj.total - baseTotal) / baseTotal) * 0.5, 0.9, 1.12);
+    const uBoost = getUsageBoost(p, statKey);
+    return { proj: +(((sAvg * 0.5) + (rAvg * 0.5)) * clamp(mod, 0.8, 1.25) * uBoost).toFixed(2), uBoost };
+  }
+
+  function calcKelly(fairProb, priceCents) {
+    const cfg = RISK[state.risk] || RISK.conservative;
+    const p = clamp(fairProb, 0.05, 0.98);
+    const price = clamp(priceCents / 100, 0.05, 0.95);
+    const b = (1 - price) / price;
+    const k = b > 0 ? Math.max(0, p - ((1 - p) / b)) : 0;
+    return Math.max(1, Math.min(state.bankroll, Math.round(state.bankroll * Math.min(cfg.cap, k * cfg.kelly))));
+  }
+
+  function recordActual(p, statKey, line, proj, actual, ctx = "NORMAL") {
+    const hit = actual >= line;
+    const diff = +(actual - proj).toFixed(2);
+    let protectedModel = false;
+    let reason = `Cleared ${line}+ ${statKey} (${actual} vs ${proj} proj, ${diff >= 0 ? "+" : ""}${diff}).`;
+    let action = "Reinforced rolling log & calibration.";
+
+    if (!hit) {
+      if (ctx === "FOUL") { protectedModel = true; reason = `Foul Trouble (${actual} vs ${line}+ line): Early fouls cut minutes.`; action = "Model Protected — no negative bias penalty."; }
+      else if (ctx === "INJURY") { protectedModel = true; p.status = "GTD"; reason = `Injury Exit (${actual} vs ${line}+ line): Exited early.`; action = "Flagged GTD & boosted teammates."; }
+      else if (ctx === "BLOWOUT") { protectedModel = true; reason = `Blowout / Script Sit (${actual} vs ${line}+ line): Late benching.`; action = "Model Protected — script variance logged."; }
+      else { reason = `Normal Minutes Miss (${actual} vs ${proj} proj, ${diff} error).`; }
+    }
+
+    const keys = STATS[state.sport].map(x => x.id);
+    const row = {};
+    keys.forEach(k => { row[k] = k === statKey ? Math.max(0, actual) : (p.s[k] || 0); });
+    p.logs.push(row);
+    recomputeLogs(p, state.sport);
+
+    if (!protectedModel) {
+      const errPct = ((actual - proj) / Math.max(1, proj)) * 100;
+      const bKey = `${state.sport}:${statKey}`;
+      state.biasByStat[bKey] = +clamp(((state.biasByStat[bKey] || 0) * 0.65) + (errPct * 0.35), -15, 15).toFixed(2);
+      action = `Updated ${state.sport} ${statKey} bias to ${state.biasByStat[bKey] >= 0 ? "+" : ""}${state.biasByStat[bKey]}%.`;
+    }
+
+    state.history.unshift({ player: p.name, team: p.team, stat: statKey, line, proj, actual, hit, protectedModel, reason, action });
+    state.history = state.history.slice(0, 14);
+    saveState();
+    renderAll();
+  }
+
+  function renderAll() {
+    document.querySelectorAll("#sportTabs button").forEach(b => b.classList.toggle("active", b.dataset.sport === state.sport));
+    document.querySelectorAll(".day-pill").forEach(p => p.classList.toggle("active", p.dataset.date === state.date));
+    document.getElementById("calendarInput").value = state.date;
+
+    const games = getGamesForDate();
+    if (state.selectedGameId !== "ALL" && !games.some(g => g.id === state.selectedGameId)) {
+      state.selectedGameId = "ALL";
+    }
+
+    document.getElementById("gamesStrip").innerHTML = games.map(g => {
+      const aName = TEAMS[state.sport][g.away]?.name || g.away;
+      const hName = TEAMS[state.sport][g.home]?.name || g.home;
+      const active = state.selectedGameId === g.id;
+      return `
+        <button type="button" class="game-card ${active ? "active" : ""}" data-gid="${g.id}">
+          <div class="gc-top">
+            <div class="gc-matchup">${g.away} ${aName} @ ${g.home} ${hName}</div>
+            <span class="badge ${active ? "badge-yes" : "badge-hold"}">${g.status}</span>
+          </div>
+          <div class="gc-time">${g.time}</div>
+          <div class="gc-odds-grid">
+            <div><div class="gc-odd-lbl">Spread</div><div class="gc-odd-val">${g.spread}</div></div>
+            <div><div class="gc-odd-lbl">Total (O/U)</div><div class="gc-odd-val pos">${g.total}</div></div>
+            <div><div class="gc-odd-lbl">Moneyline</div><div class="gc-odd-val">${g.ml}</div></div>
+          </div>
+        </button>
+      `;
+    }).join("");
+
+    document.querySelectorAll(".game-card").forEach(card => {
+      card.addEventListener("click", e => {
+        const gid = e.currentTarget.dataset.gid;
+        state.selectedGameId = state.selectedGameId === gid ? "ALL" : gid;
+        renderAll();
+      });
+    });
+
+    const activeGames = state.selectedGameId === "ALL" ? games : games.filter(g => g.id === state.selectedGameId);
+    const scopeText = state.selectedGameId === "ALL" ? `All ${games.length} Games` : `${activeGames[0].away} @ ${activeGames[0].home}`;
+    document.getElementById("activeSlateLabel").textContent = `${fmtDate(state.date)} • ${scopeText}`;
+
+    const statDefs = STATS[state.sport];
+    if (!statDefs.some(s => s.id === state.stat)) state.stat = statDefs[0].id;
+    document.getElementById("statBar").innerHTML = statDefs.map(st => `
+      <button type="button" class="stat-btn ${st.id === state.stat ? "active" : ""}" data-stat="${st.id}">${st.label}</button>
+    `).join("");
+    document.querySelectorAll(".stat-btn").forEach(btn => {
+      btn.addEventListener("click", e => { state.stat = e.currentTarget.dataset.stat; renderAll(); });
+    });
+
+    const sd = SD[state.sport][state.stat] || 4;
+    const evals = [];
+    let outCount = 0;
+
+    activeGames.forEach(g => {
+      DB[state.sport].filter(p => (p.team === g.away || p.team === g.home) && (p.s[state.stat] || 0) > 0).forEach(p => {
+        if (isOut(p)) { outCount++; return; }
+        const opp = p.team === g.away ? g.home : g.away;
+        const { proj, uBoost } = projectStat(p, opp, g, state.stat);
+        const tier = p.selTier[state.stat] || (p.tiers[state.stat]?.[0] ?? 1);
+        const ask = Math.round(clamp(p.cents[state.stat] || 60, 1, 99));
+        const fair = Math.round(clamp(normalCDF((proj - (tier - 0.5)) / Math.max(0.5, sd)) * 100, 1, 99));
+        const hs = getHitStats(p, state.stat, tier);
+        const zBuf = +clamp((proj - tier) / Math.max(0.5, sd), -2.5, 3).toFixed(2);
+        const score = (hs.pct * 0.5) + (hs.l5Pct * 0.3) + (zBuf * 12);
+        const mult = +(100 / Math.max(1, ask)).toFixed(2);
+        const label = `${p.name} ${tier}+ ${state.stat} (${ask}¢)`;
+        evals.push({ p, g, opp, proj, uBoost, tier, ask, fair, hs, zBuf, score, mult, label });
+      });
+    });
+
+    document.getElementById("outCounterBadge").textContent = `${outCount} Out / Injured`;
+
+    const consistent = [...evals].sort((a, b) => b.score - a.score).slice(0, 4);
+    const valuePlays = [...evals].filter(x => x.ask <= 48).sort((a, b) => (b.fair - a.ask) * b.mult - (a.fair - a.ask) * a.mult).slice(0, 4);
+
+    document.getElementById("consistentBoard").innerHTML = consistent.length ? consistent.map(x => `
+      <div class="edge-row">
+        <div>
+          <strong>${x.p.name}</strong><span class="team-tag">${x.p.team}</span> — <strong>${x.tier}+ ${state.stat}</strong>
+          <div class="sub-line">vs ${x.opp} • Hit <strong>${x.hs.hits}/${x.hs.gp}</strong> (${x.hs.pct}%) • L5 <strong>${x.hs.l5Hits}/${x.hs.l5Gp}</strong> • Proj ${x.proj.toFixed(1)} (${x.zBuf >= 0 ? "+" : ""}${x.zBuf}σ)</div>
+        </div>
+        <button type="button" class="btn primary add-leg" data-label="${x.label}" data-cents="${x.ask}" data-fair="${x.fair}" data-hit="${x.hs.pct}">+ ${x.ask}¢</button>
+      </div>
+    `).join("") : `<div class="sub-line">No active ${state.stat} props on this selection.</div>`;
+
+    document.getElementById("valueBoard").innerHTML = valuePlays.length ? valuePlays.map(x => `
+      <div class="edge-row">
+        <div>
+          <strong>${x.p.name}</strong><span class="team-tag">${x.p.team}</span> — <strong>${x.tier}+ ${state.stat}</strong>
+          <div class="sub-line">vs ${x.opp} • Hit <strong>${x.hs.hits}/${x.hs.gp}</strong> • Fair ${x.fair}¢ vs ${x.ask}¢ • <strong>${x.mult}x</strong></div>
+        </div>
+        <button type="button" class="btn add-leg" data-label="${x.label}" data-cents="${x.ask}" data-fair="${x.fair}" data-hit="${x.hs.pct}">+ ${x.ask}¢</button>
+      </div>
+    `).join("") : `<div class="sub-line">Click a higher line tier in the matrix below to inspect plus-money contracts.</div>`;
+
+    document.getElementById("tableHeaderTitle").textContent = `${scopeText} — ${state.stat} Matrix (${evals.length} Active)`;
+    document.getElementById("propTableBody").innerHTML = evals.map(x => {
+      const edge = x.fair - x.ask;
+      const act = x.p.actuals[state.stat] ?? "";
+      const ctx = x.p.ctx[state.stat] || "NORMAL";
+      const stBadge = x.p.status === "GTD" ? `<span class="badge badge-amber" style="margin-left:4px;">GTD</span>` : "";
+      const boostTag = x.uBoost > 1.01 ? `<span class="badge badge-yes" style="margin-left:4px;">+${Math.round((x.uBoost - 1) * 100)}% Usg</span>` : "";
+      return `
+        <tr>
+          <td><strong>${x.p.name}</strong><span class="team-tag">${x.p.team}</span>${stBadge}${boostTag}</td>
+          <td>vs ${x.opp}<div class="sub-line">O/U ${x.g.total}</div></td>
+          <td class="num">${x.p.s[state.stat].toFixed(1)}</td>
+          <td class="num">${x.p.r[state.stat].toFixed(1)}</td>
+          <td class="num ${x.proj >= x.p.s[state.stat] ? "pos" : "neg"}">${x.proj.toFixed(1)}<div class="sub-line">${x.zBuf >= 0 ? "+" : ""}${x.zBuf}σ</div></td>
+          <td>
+            <span class="hit-pill">${x.hs.hits}/${x.hs.gp} (${x.hs.pct}%)</span>
+            <div class="sub-line">L5: <strong>${x.hs.l5Hits}/${x.hs.l5Gp}</strong> (${x.hs.l5Pct}%)</div>
+          </td>
+          <td>
+            <div class="tier-group">
+              ${(x.p.tiers[state.stat] || [x.tier]).map(t => `<button type="button" class="tier-btn ${t === x.tier ? "active" : ""}" data-player="${x.p.name}" data-tier="${t}">${t}+</button>`).join("")}
+            </div>
+          </td>
+          <td><input type="number" min="1" max="99" class="t-cents" value="${x.ask}" data-player="${x.p.name}" style="width:62px;" /></td>
+          <td class="num">${x.fair}¢</td>
+          <td><span class="badge ${edge >= 3 ? "badge-yes" : (edge < 0 ? "badge-no" : "badge-hold")}">${edge >= 0 ? "+" : ""}${edge}¢</span></td>
+          <td><input type="number" step="0.5" class="t-act" placeholder="Act" value="${act}" data-player="${x.p.name}" data-proj="${x.proj}" data-tier="${x.tier}" style="width:64px;" /></td>
+          <td>
+            <select class="t-ctx" data-player="${x.p.name}" style="width:105px;">
+              <option value="NORMAL" ${ctx === "NORMAL" ? "selected" : ""}>Normal</option>
+              <option value="FOUL" ${ctx === "FOUL" ? "selected" : ""}>Foul Trouble</option>
+              <option value="INJURY" ${ctx === "INJURY" ? "selected" : ""}>Injury Exit</option>
+              <option value="BLOWOUT" ${ctx === "BLOWOUT" ? "selected" : ""}>Blowout</option>
+            </select>
+          </td>
+          <td><button type="button" class="btn primary add-leg" data-label="${x.label}" data-cents="${x.ask}" data-fair="${x.fair}" data-hit="${x.hs.pct}">+ Add</button></td>
+        </tr>
+      `;
+    }).join("");
+
+    document.querySelectorAll(".add-leg").forEach(btn => {
+      btn.addEventListener("click", e => {
+        const d = e.currentTarget.dataset;
+        if (!state.ticket.some(l => l.label === d.label)) {
+          state.ticket.push({ label: d.label, cents: +d.cents, fair: +d.fair, hit: +d.hit });
+          renderTicket();
+        }
+      });
+    });
+
+    document.querySelectorAll(".tier-btn").forEach(btn => {
+      btn.addEventListener("click", e => {
+        const p = DB[state.sport].find(x => x.name === e.currentTarget.dataset.player);
+        if (p) { p.selTier[state.stat] = +e.currentTarget.dataset.tier; renderAll(); }
+      });
+    });
+
+    document.querySelectorAll(".t-cents").forEach(inp => {
+      inp.addEventListener("change", e => {
+        const p = DB[state.sport].find(x => x.name === e.currentTarget.dataset.player);
+        if (p) { p.cents[state.stat] = Math.round(clamp(+e.currentTarget.value || 60, 1, 99)); renderAll(); }
+      });
+    });
+
+    document.querySelectorAll(".t-ctx").forEach(sel => {
+      sel.addEventListener("change", e => {
+        const p = DB[state.sport].find(x => x.name === e.currentTarget.dataset.player);
+        if (p) { p.ctx[state.stat] = e.currentTarget.value; }
+      });
+    });
+
+    document.querySelectorAll(".t-act").forEach(inp => {
+      inp.addEventListener("change", e => {
+        const d = e.currentTarget.dataset;
+        const p = DB[state.sport].find(x => x.name === d.player);
+        if (!p || e.currentTarget.value === "") return;
+        const val = parseFloat(e.currentTarget.value);
+        if (!isNaN(val)) {
+          p.actuals[state.stat] = val;
+          recordActual(p, state.stat, +d.tier, +d.proj, val, p.ctx[state.stat] || "NORMAL");
+        }
+      });
+    });
+
+    document.getElementById("autoBuildBtn").onclick = () => {
+      const maxL = RISK[state.risk]?.maxLegs || 2;
+      state.ticket = consistent.slice(0, maxL).map(x => ({ label: x.label, cents: x.ask, fair: x.fair, hit: x.hs.pct }));
+      renderTicket();
+    };
+
+    renderTicket();
+    renderAutopsy();
+    renderSidebarLists();
+    saveState();
+  }
+
+  function renderTicket() {
+    const listEl = document.getElementById("ticketLegsList");
+    const kpiEl = document.getElementById("ticketKpis");
+    document.getElementById("riskSelect").value = state.risk;
+    document.getElementById("bankrollInput").value = state.bankroll;
+
+    if (!state.ticket.length) {
+      listEl.innerHTML = `<div class="sub-line" style="padding:6px 0;">Click <strong>+ Add</strong> on any player row to build a multi-leg slip.</div>`;
+      kpiEl.innerHTML = `
+        <div class="kpi-box"><div class="kpi-lbl">Combined Price</div><div class="kpi-val">—</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Kelly Stake</div><div class="kpi-val pos">$0</div></div>
+      `;
+      saveState();
+      return;
+    }
+
+    listEl.innerHTML = state.ticket.map((l, i) => `
+      <div class="ticket-leg">
+        <span><strong>${l.label}</strong> <span class="pos">(${l.hit}%)</span></span>
+        <button type="button" class="btn danger" data-idx="${i}" style="padding:2px 7px;">×</button>
+      </div>
+    `).join("");
+    listEl.querySelectorAll("button").forEach(b => b.addEventListener("click", e => {
+      state.ticket.splice(+e.currentTarget.dataset.idx, 1);
+      renderTicket();
+    }));
+
+    const mProb = state.ticket.reduce((a, x) => a * (clamp(x.cents, 1, 99) / 100), 1);
+    const fProb = state.ticket.reduce((a, x) => a * (clamp(x.fair, 1, 99) / 100), 1);
+    const jHit = +(state.ticket.reduce((a, x) => a * (clamp(x.hit || 65, 0, 100) / 100), 1) * 100).toFixed(1);
+    const cCents = Math.round(clamp(mProb * 100, 1, 99));
+    const fCents = Math.round(clamp(fProb * 100, 1, 99));
+    const stake = calcKelly(fProb, cCents);
+    const payout = +(stake / Math.max(0.01, mProb)).toFixed(2);
+
+    kpiEl.innerHTML = `
+      <div class="kpi-box"><div class="kpi-lbl">Book vs Fair</div><div class="kpi-val">${cCents}¢ / <span class="pos">${fCents}¢</span></div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Joint Hit Rate</div><div class="kpi-val pos">${jHit}%</div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Sugg. Stake</div><div class="kpi-val pos">$${stake}</div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Est. Payout</div><div class="kpi-val">$${payout}</div></div>
+    `;
+    saveState();
+  }
+
+  function renderAutopsy() {
+    const hits = state.history.filter(x => x.hit).length;
+    document.getElementById("gradedCountBadge").textContent = state.history.length ? `${state.history.length} Graded (${Math.round((hits / state.history.length) * 100)}%)` : "0 Graded";
+    const el = document.getElementById("autopsyFeed");
+    el.innerHTML = state.history.length ? state.history.map(h => `
+      <div class="autopsy-card ${h.hit ? "hit" : (h.protectedModel ? "protected" : "")}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>${h.player} (${h.team}) — ${h.line}+ ${h.stat}</strong>
+          <span class="badge ${h.hit ? "badge-yes" : (h.protectedModel ? "badge-amber" : "badge-no")}">${h.hit ? "HIT" : (h.protectedModel ? "PROTECTED" : "MISS")}</span>
+        </div>
+        <div class="sub-line" style="color:var(--amber);margin-top:3px;">${h.reason}</div>
+        <div class="sub-line">${h.action}</div>
+      </div>
+    `).join("") : `<div class="sub-line">Enter an <strong>Actual</strong> stat in the table above to auto-grade and calibrate projections.</div>`;
+  }
+
+  function renderSidebarLists() {
+    document.getElementById("wireList").innerHTML = state.wire.map(w => `
+      <div class="wire-item ${w.type === "alert" ? "alert" : (w.type === "trade" ? "trade" : "")}">
+        <div style="font-size:0.67rem;color:var(--muted);font-weight:700;">${w.source} • ${w.time}</div>
+        <div>${w.text}</div>
+      </div>
+    `).join("");
+
+    const list = DB[state.sport];
+    document.getElementById("tradePlayerSel").innerHTML = list.map(p => `<option value="${p.name}">${p.name} (${p.team} • ${p.status})</option>`).join("");
+    document.getElementById("tradeTeamSel").innerHTML = Object.keys(TEAMS[state.sport]).map(c => `<option value="${c}">${c} — ${TEAMS[state.sport][c].name}</option>`).join("");
+  }
+
+  function selectDate(iso, preferredSport) {
+    state.date = iso;
+    state.selectedGameId = "ALL";
+    if (preferredSport && DB[preferredSport]) {
+      state.sport = preferredSport;
+      state.stat = STATS[state.sport][0].id;
+    } else if (iso === "2026-12-06" || iso === "2026-12-07") {
+      state.sport = "NFL";
+      state.stat = STATS.NFL[0].id;
+    }
+    renderAll();
+    syncEspnOddsForDate(iso);
+    syncLiveInjuriesAndRosters();
+  }
+
+  document.querySelectorAll(".day-pill").forEach(pill => {
+    pill.addEventListener("click", e => selectDate(e.currentTarget.dataset.date, e.currentTarget.dataset.sport));
+  });
+
+  document.getElementById("calendarInput").addEventListener("change", e => {
+    if (e.currentTarget.value) selectDate(e.currentTarget.value);
+  });
+
+  document.querySelectorAll("#sportTabs button").forEach(btn => {
+    btn.addEventListener("click", e => {
+      state.sport = e.currentTarget.dataset.sport;
+      state.selectedGameId = "ALL";
+      state.stat = STATS[state.sport][0].id;
+      if (state.sport === "NFL" && !SLATES.NFL[state.date]) state.date = "2026-12-06";
+      if (state.sport === "NBA" && !SLATES.NBA[state.date]) state.date = "2026-12-04";
+      renderAll();
+      syncEspnOddsForDate(state.date);
+      syncLiveInjuriesAndRosters();
+    });
+  });
+
+  document.getElementById("allGamesBtn").addEventListener("click", () => { state.selectedGameId = "ALL"; renderAll(); });
+  document.getElementById("syncEsPnBtn").addEventListener("click", () => syncEspnOddsForDate(state.date));
+  document.getElementById("syncInjuryRosterBtn").addEventListener("click", () => syncLiveInjuriesAndRosters());
+  document.getElementById("clearTicketBtn").addEventListener("click", () => { state.ticket = []; renderTicket(); });
+  document.getElementById("riskSelect").addEventListener("change", e => { state.risk = e.currentTarget.value; renderTicket(); });
+  document.getElementById("bankrollInput").addEventListener("input", e => { state.bankroll = Math.max(10, +e.currentTarget.value || 250); renderTicket(); });
+
+  document.getElementById("applyNoteBtn").addEventListener("click", () => {
+    const inp = document.getElementById("noteInput");
+    const txt = (inp.value || "").trim();
+    if (!txt) return;
+    const low = txt.toLowerCase();
+    ["NBA", "NFL"].forEach(sp => {
+      DB[sp].forEach(p => {
+        const last = p.name.split(" ").pop().toLowerCase();
+        if (low.includes(p.name.toLowerCase()) || (last.length >= 5 && low.includes(last))) {
+          if (low.includes("out") || low.includes("injury")) {
+            p.status = "OUT";
+            state.statuses[sp] = state.statuses[sp] || {};
+            state.statuses[sp][p.name] = "OUT";
+          } else if (low.includes("active") || low.includes("cleared")) {
+            p.status = "ACTIVE";
+            state.statuses[sp] = state.statuses[sp] || {};
+            state.statuses[sp][p.name] = "ACTIVE";
+          }
+          Object.keys(TEAMS[sp]).forEach(code => {
+            if (low.includes(`to ${code.toLowerCase()}`)) {
+              p.team = code;
+              state.trades[sp] = state.trades[sp] || {};
+              state.trades[sp][p.name] = code;
+            }
+          });
+        }
+      });
+    });
+    state.wire.unshift({ source: "Intel Applied", type: "alert", time: "Just Now", text: txt });
+    inp.value = "";
+    renderAll();
+  });
+
+  document.getElementById("applyTradeBtn").addEventListener("click", () => {
+    const nm = document.getElementById("tradePlayerSel").value;
+    const tc = document.getElementById("tradeTeamSel").value;
+    const st = document.getElementById("statusOverrideSel").value;
+    const p = DB[state.sport].find(x => x.name === nm);
+    if (!p || !tc) return;
+    p.team = tc;
+    p.status = st;
+    state.trades[state.sport] = state.trades[state.sport] || {};
+    state.trades[state.sport][nm] = tc;
+    state.statuses[state.sport] = state.statuses[state.sport] || {};
+    state.statuses[state.sport][nm] = st;
+    state.wire.unshift({ source: "Manual Roster Update", type: "trade", time: "Just Now", text: `${nm} updated → Team: ${tc}, Status: ${st}` });
+    renderAll();
+  });
+
+  loadState();
+  renderAll();
+  syncLiveInjuriesAndRosters();
+})();
+</script>
+</body>
+</html>
