@@ -57,8 +57,8 @@ def load_state():
         "weights": default_weights,
         "peer_lessons": [
             "Check late scratch/questionable tags inside the 5-minute pre-game window.",
-            "Weight named roster/player injury tags higher than generic team headlines.",
-            "Tune weights from Brier error and closing probability delta rather than short-term streaks.",
+            "Compare opening vs. closing implied probabilities to measure true CLV.",
+            "Tune weights from Brier error rather than short-term streaks.",
         ],
         "history": [],
         "prop_hit_log": [],
@@ -87,7 +87,7 @@ def load_previous_games():
 
 
 def fetch_headlines(feed_map, limit_per_feed=12):
-    headers = {"User-Agent": "SSP-OddsBot-Final/1.0"}
+    headers = {"User-Agent": "SSP-OddsBot-v5/1.0"}
     headlines = []
     seen = set()
     health = {}
@@ -113,24 +113,51 @@ def fetch_headlines(feed_map, limit_per_feed=12):
     return headlines, health
 
 
-def fetch_roster_names(sport, team_id):
+def fetch_team_profile(sport, team_id):
+    """Fetches roster names and team-level scoring/defensive stats when available."""
+    profile = {"roster": [], "pts_for": None, "pts_against": None}
     if not team_id:
-        return []
-    path = "basketball/nba/teams" if sport == "NBA" else "football/nfl/teams"
-    url = f"https://site.api.espn.com/apis/site/v2/sports/{path}/{team_id}?enable=roster"
+        return profile
+
+    base = "basketball/nba/teams" if sport == "NBA" else "football/nfl/teams"
     try:
-        res = requests.get(url, timeout=10)
-        if res.status_code != 200:
-            return []
-        team_data = res.json().get("team", {})
-        names = []
-        for ath in team_data.get("athletes", []):
-            full_name = (ath.get("displayName") or ath.get("fullName") or "").strip()
-            if full_name:
-                names.append(full_name)
-        return names
+        r_team = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/{base}/{team_id}?enable=roster",
+            timeout=10,
+        )
+        if r_team.status_code == 200:
+            t_obj = r_team.json().get("team", {})
+            profile["roster"] = [
+                (ath.get("displayName") or ath.get("fullName") or "").strip()
+                for ath in t_obj.get("athletes", [])
+                if (ath.get("displayName") or ath.get("fullName"))
+            ]
     except Exception:
-        return []
+        pass
+
+    try:
+        r_stats = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/{base}/{team_id}/statistics",
+            timeout=10,
+        )
+        if r_stats.status_code == 200:
+            cats = r_stats.json().get("results", {}).get("stats", {}).get("categories", [])
+            for cat in cats:
+                for st in cat.get("stats", []):
+                    st_name = str(st.get("name") or "").lower()
+                    val = st.get("value")
+                    try:
+                        num = float(val)
+                    except (TypeError, ValueError):
+                        continue
+                    if st_name in ("avgpoints", "pointsfor", "teamscore"):
+                        profile["pts_for"] = num
+                    elif st_name in ("oppavgpoints", "pointsagainst", "oppteamscore"):
+                        profile["pts_against"] = num
+    except Exception:
+        pass
+
+    return profile
 
 
 def score_signals(team_name, roster_names, headlines):
@@ -289,14 +316,15 @@ def american_to_prob(ml):
     return (-ml / (-ml + 100.0)) if ml < 0 else (100.0 / (ml + 100.0))
 
 
-def extract_team_metrics(competitor, headlines, sport, roster_cache):
+def extract_team_metrics(competitor, headlines, sport, profile_cache):
     team_obj = competitor.get("team", {})
     team_id = str(team_obj.get("id") or "")
     name = team_obj.get("displayName", "Unknown")
 
-    if team_id and team_id not in roster_cache:
-        roster_cache[team_id] = fetch_roster_names(sport, team_id)
-    roster_names = roster_cache.get(team_id, [])
+    cache_key = f"{sport}:{team_id}"
+    if team_id and cache_key not in profile_cache:
+        profile_cache[cache_key] = fetch_team_profile(sport, team_id)
+    prof = profile_cache.get(cache_key, {"roster": [], "pts_for": None, "pts_against": None})
 
     win_pct = 0.50
     for rec in competitor.get("records", []):
@@ -310,8 +338,8 @@ def extract_team_metrics(competitor, headlines, sport, roster_cache):
                 except ValueError:
                     pass
 
-    pts_for_pg = None
-    pts_against_pg = None
+    pts_for = prof.get("pts_for")
+    pts_against = prof.get("pts_against")
     for st in competitor.get("statistics", []):
         st_name = str(st.get("name") or "").lower()
         val = st.get("displayValue") or st.get("value")
@@ -319,15 +347,15 @@ def extract_team_metrics(competitor, headlines, sport, roster_cache):
             num = float(str(val).split()[0])
         except (TypeError, ValueError):
             continue
-        if "pointsfor" in st_name or "avgpoints" in st_name:
-            pts_for_pg = num
-        elif "pointsagainst" in st_name or "oppavgpoints" in st_name:
-            pts_against_pg = num
+        if pts_for is None and ("pointsfor" in st_name or "avgpoints" in st_name):
+            pts_for = num
+        elif pts_against is None and ("pointsagainst" in st_name or "oppavgpoints" in st_name):
+            pts_against = num
 
     form_index = (win_pct - 0.50) * 20.0
     baseline_def = 112.0 if sport == "NBA" else 22.5
-    if pts_against_pg is not None:
-        def_rating = pts_against_pg if sport == "NFL" else (pts_against_pg * 1.12)
+    if pts_against is not None:
+        def_rating = pts_against if sport == "NFL" else (pts_against * 1.12)
     else:
         def_rating = baseline_def - (form_index * (0.35 if sport == "NBA" else 0.12))
 
@@ -339,14 +367,14 @@ def extract_team_metrics(competitor, headlines, sport, roster_cache):
         elif rest_days >= 2:
             rest_adj = 0.25
 
-    sig = score_signals(name, roster_names, headlines)
+    sig = score_signals(name, prof.get("roster", []), headlines)
     return {
         "name": name,
         "win_pct": round(win_pct, 3),
         "form_index": round(form_index, 2),
         "def_rating": round(def_rating, 2),
-        "pts_for_pg": pts_for_pg,
-        "pts_against_pg": pts_against_pg,
+        "pts_for": pts_for,
+        "pts_against": pts_against,
         "rest_adj": rest_adj,
         "injury_penalty": sig["injury_penalty"],
         "sentiment_score": sig["sentiment_score"],
@@ -482,7 +510,7 @@ def main():
     existing_games = load_previous_games()
     headlines, feed_health = fetch_headlines(NEWS_AND_SOCIAL_FEEDS)
 
-    roster_cache = {}
+    profile_cache = {}
     completed_outcomes = {}
     plays = []
     pregame_alerts = []
@@ -506,8 +534,8 @@ def main():
 
             home = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
             away = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
-            home_m = extract_team_metrics(home, headlines, sport, roster_cache)
-            away_m = extract_team_metrics(away, headlines, sport, roster_cache)
+            home_m = extract_team_metrics(home, headlines, sport, profile_cache)
+            away_m = extract_team_metrics(away, headlines, sport, profile_cache)
             matchup = f"{away_m['name']} @ {home_m['name']}"
 
             status_type = comp.get("status", {}).get("type", {})
@@ -577,6 +605,8 @@ def main():
 
             existing_entry = next((h for h in state["history"] if h.get("gameId") == ev_id and ev_id), None)
             if existing_entry:
+                existing_entry.setdefault("opening_model_home_pct", calc["model_prob_home"])
+                existing_entry.setdefault("opening_market_home_pct", calc["fair_market_prob_home"])
                 if state_name == "pre":
                     existing_entry["model_prob_home"] = calc["model_prob_home"]
                     existing_entry["closing_market_home_pct"] = calc["fair_market_prob_home"]
@@ -587,6 +617,8 @@ def main():
                     "gameId": ev_id,
                     "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
                     "matchup": matchup,
+                    "opening_model_home_pct": calc["model_prob_home"],
+                    "opening_market_home_pct": calc["fair_market_prob_home"],
                     "model_prob_home": calc["model_prob_home"],
                     "closing_market_home_pct": calc["fair_market_prob_home"],
                     "edge_pct": calc["edge_pct"],
@@ -608,10 +640,14 @@ def main():
         pred = item["model_prob_home"] / 100.0
         err = actual - pred
         brier = (pred - actual) ** 2
+        close_mkt = (item.get("closing_market_home_pct", 50.0)) / 100.0
+        clv_edge = round((pred - close_mkt) * 100.0, 2)
+
         item["settled"] = True
         item["actual_home_win"] = actual
         item["error"] = round(err, 4)
         item["brier"] = round(brier, 4)
+        item["clv_edge_pct"] = clv_edge
         settled_now += 1
 
         lr = 0.0025
@@ -624,6 +660,7 @@ def main():
     settled_items = [h for h in state["history"] if h.get("settled")]
     rolling_brier = round(sum(h.get("brier", 0.25) for h in settled_items[-30:]) / len(settled_items[-30:]), 4) if settled_items else None
     rolling_mae = round(sum(abs(h.get("error", 0.0)) for h in settled_items[-30:]) / len(settled_items[-30:]), 4) if settled_items else None
+    avg_clv = round(sum(h.get("clv_edge_pct", 0.0) for h in settled_items[-30:]) / len(settled_items[-30:]), 2) if settled_items else None
 
     prop_log = state.get("prop_hit_log", [])
     prop_hit_rate = round((sum(1 for x in prop_log if x.get("hit")) / len(prop_log)) * 100.0, 1) if prop_log else None
@@ -631,7 +668,8 @@ def main():
 
     if settled_now > 0:
         prop_part = f" · Prop Hit Rate={prop_hit_rate}%" if prop_hit_rate is not None else ""
-        lesson = f"Settled {settled_now} game(s) · 30G MAE={rolling_mae} · Brier={rolling_brier}{prop_part}."
+        clv_part = f" · 30G CLV={avg_clv:+}%" if avg_clv is not None else ""
+        lesson = f"Settled {settled_now} game(s) · 30G MAE={rolling_mae} · Brier={rolling_brier}{clv_part}{prop_part}."
         state["peer_lessons"] = (state["peer_lessons"] + [lesson])[-10:]
 
     state["history"] = state["history"][-250:]
@@ -654,6 +692,7 @@ def main():
             "settled_games": len(settled_items),
             "rolling_30g_mae": rolling_mae,
             "rolling_30g_brier": rolling_brier,
+            "rolling_30g_clv_pct": avg_clv,
             "settled_props_tracked": len(prop_log),
             "overall_prop_hit_rate_pct": prop_hit_rate,
             "by_stat": prop_breakdowns["by_stat"],
