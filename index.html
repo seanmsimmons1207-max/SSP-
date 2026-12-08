@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SSP Pro v5 — Live Odds, Proximity & Hit Tracker</title>
+<title>SSP Live Slate & Hit Tracker</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 16px; }
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 10px; }
@@ -24,12 +24,14 @@
   .pace { background: #1e3a8a; color: #93c5fd; }
   .miss { background: #7f1d1d; color: #fca5a5; }
   .meta { color: #94a3b8; font-size: 12px; }
+  .err-box { background: #451a1a; border: 1px solid #dc2626; color: #fecaca; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; display: none; }
   .breakdown-box { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .pill { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
 </style>
 </head>
 <body>
-  <h2>SSP Pro v5 — Live Odds, Proximity & Hit Tracker</h2>
+  <h2>SSP Live Slate & Hit Tracker</h2>
+  <div id="errBox" class="err-box"></div>
   <div id="banner" class="meta" style="margin-bottom:10px;">Loading ./live_edges.json...</div>
 
   <div class="bar">
@@ -86,10 +88,10 @@
 
   <div id="breakdownBar" class="breakdown-box"></div>
 
-  <h3>Model Edges & Roster/Injury Flags</h3>
+  <h3>Games On Slate & Model Edges</h3>
   <div id="edgesBox" class="grid"></div>
 
-  <h3 style="margin-top:20px;">Live & Final Stat Proximity</h3>
+  <h3 style="margin-top:20px;">Day's Games & Live Stat Proximity</h3>
   <div id="hitSummary" class="meta" style="margin-bottom:8px;"></div>
   <div id="gamesBox" class="grid"></div>
 
@@ -105,6 +107,18 @@ const STAT_DEFAULTS = {
 };
 
 let DATA = null;
+
+function showLoadError(msg) {
+  const el = document.getElementById("errBox");
+  el.style.display = "block";
+  el.textContent = msg;
+}
+
+function clearLoadError() {
+  const el = document.getElementById("errBox");
+  el.style.display = "none";
+  el.textContent = "";
+}
 
 function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
   const actual = Number(actualVal ?? 0);
@@ -149,14 +163,12 @@ function renderBreakdowns(cal) {
   const byStat = cal.by_stat || {};
   const byTier = cal.by_tier || {};
   const pills = [];
-
   Object.entries(byStat).forEach(([k, v]) => {
     pills.push(`<div class="pill"><strong>${k.toUpperCase()}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
   });
   Object.entries(byTier).forEach(([k, v]) => {
     pills.push(`<div class="pill"><strong>${k}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
   });
-
   document.getElementById("breakdownBar").innerHTML = pills.join("");
 }
 
@@ -176,11 +188,10 @@ function renderAll() {
   const metrics = [];
   if (cal.rolling_30g_mae !== null && cal.rolling_30g_mae !== undefined) metrics.push(`30G MAE: ${cal.rolling_30g_mae}`);
   if (cal.rolling_30g_brier !== null && cal.rolling_30g_brier !== undefined) metrics.push(`Brier: ${cal.rolling_30g_brier}`);
-  if (cal.rolling_30g_clv_pct !== null && cal.rolling_30g_clv_pct !== undefined) metrics.push(`30G CLV: ${cal.rolling_30g_clv_pct > 0 ? "+" : ""}${cal.rolling_30g_clv_pct}%`);
   if (cal.overall_prop_hit_rate_pct !== null && cal.overall_prop_hit_rate_pct !== undefined) metrics.push(`Prop Hit%: ${cal.overall_prop_hit_rate_pct}%`);
 
   document.getElementById("banner").textContent =
-    `Updated: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0}${metrics.length ? " · " + metrics.join(" | ") : ""} · Pre-game: ${(DATA.pregame_window_matches || []).join(", ") || "none"}`;
+    `Slate: ${DATA.slate_date || "today"} · Updated: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0}${metrics.length ? " · " + metrics.join(" | ") : ""}`;
 
   const plays = (DATA.plays || []).filter(p =>
     (lg === "ALL" || p.sport === lg) &&
@@ -202,6 +213,7 @@ function renderAll() {
     `;
   }).join("") || "<div class='card meta'>No games match current filters.</div>";
 
+  // Show every game on that day (PRE, LIVE, or FINAL)
   const games = (DATA.tracked_games || []).filter(g =>
     (lg === "ALL" || g.sport === lg) &&
     (tr === "ALL" || (g.tier || "Pass") === tr)
@@ -211,50 +223,60 @@ function renderAll() {
   const gameCards = games.map(g => {
     const isFinal = g.phase === "FINAL";
     const progress = Number(g.progress ?? (isFinal ? 1 : 0.5));
-    const filteredPlayers = (g.players || [])
+    const players = g.players || [];
+
+    const filteredPlayers = players
       .filter(p =>
         !q || p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || g.matchup.toLowerCase().includes(q)
       )
-      .map(p => ({ player: p, info: analyzeProximity(p[stat], target, dir, isFinal, progress) }))
-      .filter(item => item.info.actual > 0 || !q);
+      .map(p => ({ player: p, info: analyzeProximity(p[stat], target, dir, isFinal, progress) }));
 
-    if (!filteredPlayers.length) return "";
+    if (q && !filteredPlayers.length) return "";
 
     filteredPlayers.sort((a, b) => sortMode === "actual_desc"
       ? b.info.actual - a.info.actual
       : b.info.rankScore - a.info.rankScore
     );
 
-    const rows = filteredPlayers.map(({ player: p, info }) => {
-      shown += 1;
-      if (info.hit) hits += 1;
-      return `
-        <div class="row">
-          <div class="row-top">
-            <div><strong>${p.name}</strong> <span class="meta">(${p.team})</span></div>
-            <div>
-              <strong>${info.actual}</strong> <span class="meta">· ${info.detail}</span>
-              <span class="badge ${info.cls}">${info.statusTag}</span>
+    const rows = filteredPlayers.length
+      ? filteredPlayers.map(({ player: p, info }) => {
+          shown += 1;
+          if (info.hit) hits += 1;
+          return `
+            <div class="row">
+              <div class="row-top">
+                <div><strong>${p.name}</strong> <span class="meta">(${p.team})</span></div>
+                <div>
+                  <strong>${info.actual}</strong> <span class="meta">· ${info.detail}</span>
+                  <span class="badge ${info.cls}">${info.statusTag}</span>
+                </div>
+              </div>
+              <div class="meter-bg"><div class="meter-fill ${info.hit ? "done" : ""}" style="width:${info.pct}%"></div></div>
             </div>
-          </div>
-          <div class="meter-bg"><div class="meter-fill ${info.hit ? "done" : ""}" style="width:${info.pct}%"></div></div>
-        </div>
-      `;
-    }).join("");
+          `;
+        }).join("")
+      : `<div class="row meta">Scheduled / pre-game (${g.statusText}) — boxscore stats populate once game starts.</div>`;
 
     return `<div class="card"><div><strong>[${g.sport}] ${g.matchup}</strong> <span class="meta">${g.statusText}</span></div>${rows}</div>`;
   }).filter(Boolean).join("");
 
   document.getElementById("hitSummary").textContent =
-    `Games: ${games.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
-  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No live or completed boxscores match current filters.</div>";
+    `Day's Games: ${games.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
+  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No games on slate for current filters.</div>";
 }
 
 async function loadJson() {
-  const res = await fetch(`./live_edges.json?t=${Date.now()}`);
-  if (res.ok) {
+  try {
+    const res = await fetch(`./live_edges.json?t=${Date.now()}`);
+    if (!res.ok) {
+      showLoadError(`Could not load ./live_edges.json (HTTP ${res.status}). Run the GitHub Action workflow once or enable GitHub Pages so live_edges.json is served.`);
+      return;
+    }
     DATA = await res.json();
+    clearLoadError();
     renderAll();
+  } catch (err) {
+    showLoadError(`Failed to load ./live_edges.json (${err.message}). Make sure you are viewing via GitHub Pages or a web server—not opening index.html directly as a file:// path—and that live_edges.json exists in the repo.`);
   }
 }
 
