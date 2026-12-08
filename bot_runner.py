@@ -4,11 +4,13 @@ import os
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import requests
 
 STATE_FILE = "learning_state.json"
 LIVE_DATA_FILE = "live_edges.json"
 PREGAME_WINDOW_SEC = 5 * 60
+LOCAL_TZ = ZoneInfo("America/Chicago")
 
 DEFAULT_PROP_LINES = {
     "pts": 20.0,
@@ -87,7 +89,7 @@ def load_previous_games():
 
 
 def fetch_headlines(feed_map, limit_per_feed=12):
-    headers = {"User-Agent": "SSP-OddsBot-v5/1.0"}
+    headers = {"User-Agent": "SSP-OddsBot-v6/1.0"}
     headlines = []
     seen = set()
     health = {}
@@ -113,8 +115,19 @@ def fetch_headlines(feed_map, limit_per_feed=12):
     return headlines, health
 
 
+def fetch_scoreboard_for_date(base_url, yyyymmdd):
+    """Fetches events for the exact YYYYMMDD slate date, falling back to default if needed."""
+    res = requests.get(f"{base_url}?dates={yyyymmdd}", timeout=15)
+    res.raise_for_status()
+    events = res.json().get("events", [])
+    if events:
+        return events
+    fallback = requests.get(base_url, timeout=15)
+    fallback.raise_for_status()
+    return fallback.json().get("events", [])
+
+
 def fetch_team_profile(sport, team_id):
-    """Fetches roster names and team-level scoring/defensive stats when available."""
     profile = {"roster": [], "pts_for": None, "pts_against": None}
     if not team_id:
         return profile
@@ -510,6 +523,10 @@ def main():
     existing_games = load_previous_games()
     headlines, feed_health = fetch_headlines(NEWS_AND_SOCIAL_FEEDS)
 
+    now_local = datetime.now(LOCAL_TZ)
+    slate_date_str = now_local.strftime("%Y%m%d")
+    slate_iso_date = now_local.strftime("%Y-%m-%d")
+
     profile_cache = {}
     completed_outcomes = {}
     plays = []
@@ -519,8 +536,8 @@ def main():
 
     for sport, url in SCOREBOARD_URLS.items():
         try:
-            events = requests.get(url, timeout=15).json().get("events", [])
-            scoreboard_health[sport] = {"ok": True, "events": len(events)}
+            events = fetch_scoreboard_for_date(url, slate_date_str)
+            scoreboard_health[sport] = {"ok": True, "events": len(events), "slate_date": slate_iso_date}
         except Exception as exc:
             scoreboard_health[sport] = {"ok": False, "error": str(exc)[:120]}
             continue
@@ -565,26 +582,31 @@ def main():
             flagged = home_m["flagged_players"] + away_m["flagged_players"]
             tier = assign_tier(calc["edge_pct"], calc["model_prob_home"], len(notes))
 
+            players = existing_games.get(ev_id, {}).get("players", [])
             if is_live or is_final:
                 fresh_players = fetch_boxscore_players(sport, ev_id)
-                prev_players = existing_games.get(ev_id, {}).get("players", [])
-                players = fresh_players if fresh_players else prev_players
-                existing_games[ev_id] = {
-                    "gameId": ev_id,
-                    "sport": sport,
-                    "matchup": matchup,
-                    "tier": tier,
-                    "phase": "FINAL" if is_final else "LIVE",
-                    "progress": progress,
-                    "statusText": status_type.get("shortDetail", "In Progress" if is_live else "Final"),
-                    "updatedAt": datetime.now(timezone.utc).isoformat(),
-                    "players": players,
-                }
-                if is_final:
-                    record_settled_props(ev_id, sport, matchup, tier, players, state)
+                if fresh_players:
+                    players = fresh_players
+
+            # Keep every game on that day in tracked_games (PRE, LIVE, or FINAL)
+            existing_games[ev_id] = {
+                "gameId": ev_id,
+                "slateDate": slate_iso_date,
+                "sport": sport,
+                "matchup": matchup,
+                "tier": tier,
+                "phase": "FINAL" if is_final else ("LIVE" if is_live else "PRE"),
+                "progress": progress,
+                "statusText": status_type.get("shortDetail", "Scheduled"),
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+                "players": players,
+            }
+            if is_final:
+                record_settled_props(ev_id, sport, matchup, tier, players, state)
 
             plays.append({
                 "gameId": ev_id,
+                "slateDate": slate_iso_date,
                 "sport": sport,
                 "matchup": matchup,
                 "phase": "FINAL" if is_final else ("LIVE" if is_live else "PRE"),
@@ -615,7 +637,7 @@ def main():
             else:
                 state["history"].append({
                     "gameId": ev_id,
-                    "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                    "date": slate_iso_date,
                     "matchup": matchup,
                     "opening_model_home_pct": calc["model_prob_home"],
                     "opening_market_home_pct": calc["fair_market_prob_home"],
@@ -675,12 +697,18 @@ def main():
     state["history"] = state["history"][-250:]
     save_state(state)
 
+    # Filter tracked games to today's slate + any active/final games
+    today_games = [
+        g for g in existing_games.values()
+        if g.get("slateDate") == slate_iso_date or g.get("phase") in ("LIVE", "FINAL")
+    ]
     tracked_list = sorted(
-        existing_games.values(),
-        key=lambda g: (0 if g.get("phase") == "LIVE" else 1, g.get("updatedAt", "")),
+        today_games,
+        key=lambda g: (0 if g.get("phase") == "LIVE" else (1 if g.get("phase") == "PRE" else 2), g.get("updatedAt", "")),
     )
 
     report = {
+        "slate_date": slate_iso_date,
         "updated_at_utc": datetime.now(timezone.utc).isoformat(),
         "pregame_window_matches": pregame_alerts,
         "research_items_scanned": len(headlines),
@@ -708,7 +736,7 @@ def main():
     with open(LIVE_DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
 
-    print(f"Updated {LIVE_DATA_FILE} ({len(plays)} plays, {len(tracked_list)} tracked games).")
+    print(f"Updated {LIVE_DATA_FILE} for {slate_iso_date} ({len(plays)} plays, {len(tracked_list)} tracked games).")
 
 
 if __name__ == "__main__":
