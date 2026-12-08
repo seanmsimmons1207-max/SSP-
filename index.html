@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SSP Upcoming & Final Games + Fresh Roster Tracker</title>
+<title>SSP Head-to-Head Hit Log & Odds Estimator</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 16px; }
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 10px; }
@@ -23,19 +23,22 @@
   .detail-panel { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 16px; }
   .player-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; margin-top: 10px; }
   .p-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-  .gamelog-strip { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .h2h-line { margin-top: 8px; font-size: 12px; color: #cbd5e1; }
+  .gamelog-strip { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
   .g-pill { padding: 3px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; }
   .g-hit { background: #065f46; color: #a7f3d0; }
   .g-miss { background: #451a1a; color: #fecaca; }
+  .g-h2h { outline: 2px solid #fbbf24; }
   .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
   .hit { background: #065f46; color: #6ee7b7; }
   .pace { background: #1e3a8a; color: #93c5fd; }
   .miss { background: #7f1d1d; color: #fca5a5; }
+  .h2h-badge { background: #78350f; color: #fde68a; }
   .meta { color: #94a3b8; font-size: 12px; }
 </style>
 </head>
 <body>
-  <h2>SSP Upcoming & Final Games + Fresh Roster Tracker</h2>
+  <h2>SSP Head-to-Head Hit Log & Odds Estimator</h2>
   <div id="banner" class="meta" style="margin-bottom:10px;">Loading games & rosters...</div>
 
   <div class="bar">
@@ -99,7 +102,7 @@
 
   <div id="playerSuggestions" class="suggestions"></div>
 
-  <h3>Games (Click Any Game to View Updated Roster, Every-Game Hits & Odds)</h3>
+  <h3>Games (Click Any Game to View Roster, Head-to-Head Matchup Hits & Odds)</h3>
   <div id="slateBox" class="grid"></div>
 
   <div id="selectedGamePanel" class="detail-panel">
@@ -135,6 +138,38 @@ function isHit(actual, target, dir) {
   return dir === "over" ? actual >= target : actual < target;
 }
 
+function normalizeTeamTokens(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function isOpponentMatch(oppMeta, opponentTeamMeta) {
+  if (!oppMeta || !opponentTeamMeta) return false;
+  if (oppMeta.id && opponentTeamMeta.id && String(oppMeta.id) === String(opponentTeamMeta.id)) {
+    return true;
+  }
+  const candStrings = [oppMeta.abbr, oppMeta.shortName, oppMeta.displayName, oppMeta.name]
+    .map(x => String(x || "").toLowerCase().trim())
+    .filter(Boolean);
+  const targetStrings = [opponentTeamMeta.abbr, opponentTeamMeta.shortName, opponentTeamMeta.displayName, opponentTeamMeta.name]
+    .map(x => String(x || "").toLowerCase().trim())
+    .filter(Boolean);
+
+  for (const c of candStrings) {
+    for (const t of targetStrings) {
+      if (c === t) return true;
+      if (c.length >= 3 && t.includes(c)) return true;
+      if (t.length >= 3 && c.includes(t)) return true;
+    }
+  }
+
+  const cTokens = new Set(candStrings.flatMap(normalizeTeamTokens));
+  return targetStrings.some(t => normalizeTeamTokens(t).some(tok => tok.length > 3 && cTokens.has(tok)));
+}
+
 function parseStatValue(groupName, labels, rawStats, sport) {
   const stats = { pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0 };
   const normLabels = (labels || []).map(x => String(x).toLowerCase().trim());
@@ -168,7 +203,6 @@ function parseStatValue(groupName, labels, rawStats, sport) {
 function extractAthletesFromPayload(obj) {
   const found = [];
   if (!obj) return found;
-
   if (Array.isArray(obj.athletes)) {
     for (const item of obj.athletes) {
       if (item?.athlete) found.push(item.athlete);
@@ -184,12 +218,12 @@ function extractAthletesFromPayload(obj) {
   return found;
 }
 
-async function fetchFreshTeamRoster(sport, teamId, teamName, oppName, cacheBust) {
-  if (!teamId) return [];
+async function fetchFreshTeamRoster(sport, teamMeta, oppMeta, cacheBust) {
+  if (!teamMeta?.id) return [];
   const base = sport === "NBA" ? "basketball/nba/teams" : "football/nfl/teams";
   const urls = [
-    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}?enable=roster&_cb=${cacheBust}`,
-    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}/roster?_cb=${cacheBust}`
+    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamMeta.id}?enable=roster&_cb=${cacheBust}`,
+    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamMeta.id}/roster?_cb=${cacheBust}`
   ];
 
   for (const url of urls) {
@@ -210,13 +244,13 @@ async function fetchFreshTeamRoster(sport, teamId, teamName, oppName, cacheBust)
         if (!dedup.has(id)) {
           const injuryStatus = ath?.injuries?.[0]?.status || ath?.status?.type?.description || "";
           dedup.set(id, {
-            key: `roster_${teamId}_${id}`,
+            key: `roster_${teamMeta.id}_${id}`,
             athleteId: String(ath?.id || ""),
             name,
-            team: teamName,
-            opp: oppName,
+            team: teamMeta.name,
+            teamMeta,
+            oppMeta,
             injuryStatus,
-            fromRoster: true,
             pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
           });
         }
@@ -242,7 +276,9 @@ async function fetchUpdatedGamePlayers(sport, eventId, homeMeta, awayMeta, force
       const data = await res.json();
       for (const block of (data.boxscore?.players || [])) {
         const teamName = block.team?.displayName || "Unknown";
-        const oppName = teamName === homeMeta.name ? awayMeta.name : homeMeta.name;
+        const isHome = teamName === homeMeta.name;
+        const teamMeta = isHome ? homeMeta : awayMeta;
+        const oppMeta = isHome ? awayMeta : homeMeta;
         for (const grp of (block.statistics || [])) {
           const grpName = grp.name || grp.type || "";
           const labels = grp.labels || [];
@@ -257,9 +293,9 @@ async function fetchUpdatedGamePlayers(sport, eventId, homeMeta, awayMeta, force
               athleteId,
               name,
               team: teamName,
-              opp: oppName,
+              teamMeta,
+              oppMeta,
               injuryStatus: ath.athlete?.injuries?.[0]?.status || "",
-              fromRoster: false,
               pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
             };
             for (const k of Object.keys(parsed)) {
@@ -274,10 +310,9 @@ async function fetchUpdatedGamePlayers(sport, eventId, homeMeta, awayMeta, force
     // continue to roster fetch
   }
 
-  // Pull fresh team rosters so active/updated roster players are always included
   const [awayRoster, homeRoster] = await Promise.all([
-    fetchFreshTeamRoster(sport, awayMeta.id, awayMeta.name, homeMeta.name, cb),
-    fetchFreshTeamRoster(sport, homeMeta.id, homeMeta.name, awayMeta.name, cb)
+    fetchFreshTeamRoster(sport, awayMeta, homeMeta, cb),
+    fetchFreshTeamRoster(sport, homeMeta, awayMeta, cb)
   ]);
 
   const combined = new Map();
@@ -321,7 +356,14 @@ async function fetchPlayerGameLog(sport, athleteId, forceFresh = false) {
           for (const evItem of (cat.events || [])) {
             const evId = String(evItem.eventId || evItem.id || "");
             const evMeta = eventsMap[evId] || {};
-            const oppLabel = evMeta.opponent?.abbreviation || evMeta.opponent?.displayName || "OPP";
+            const oppObj = evMeta.opponent || {};
+            const oppMeta = {
+              id: String(oppObj.id || ""),
+              abbr: oppObj.abbreviation || "",
+              shortName: oppObj.shortDisplayName || "",
+              displayName: oppObj.displayName || "",
+              name: oppObj.displayName || oppObj.abbreviation || "OPP"
+            };
             const rawVals = evItem.stats || [];
             const rowStats = { pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0 };
 
@@ -343,7 +385,8 @@ async function fetchPlayerGameLog(sport, athleteId, forceFresh = false) {
 
             entries.push({
               eventId: evId,
-              opp: oppLabel,
+              oppMeta,
+              oppLabel: oppMeta.abbr || oppMeta.name || "OPP",
               date: (evMeta.gameDate || "").slice(0, 10),
               stats: rowStats
             });
@@ -351,7 +394,7 @@ async function fetchPlayerGameLog(sport, athleteId, forceFresh = false) {
         }
       }
 
-      const trimmed = entries.slice(-12);
+      const trimmed = entries.slice(-15);
       GAMELOG_CACHE.set(cacheKey, trimmed);
       return trimmed;
     } catch {
@@ -369,10 +412,20 @@ function getTargetDates(mode) {
   return [formatYmd(-1), formatYmd(0), formatYmd(1)];
 }
 
+function extractTeamMeta(compSide, fallbackName) {
+  const t = compSide?.team || {};
+  const displayName = t.displayName || fallbackName;
+  return {
+    id: String(t.id || ""),
+    abbr: t.abbreviation || "",
+    shortName: t.shortDisplayName || "",
+    displayName,
+    name: displayName
+  };
+}
+
 async function syncAll(forceFresh = true) {
-  if (forceFresh) {
-    GAMELOG_CACHE.clear();
-  }
+  if (forceFresh) GAMELOG_CACHE.clear();
   document.getElementById("banner").textContent = "Syncing games & fresh rosters from ESPN...";
 
   const mode = document.getElementById("windowFilter").value;
@@ -405,8 +458,8 @@ async function syncAll(forceFresh = true) {
 
     const home = competitors.find(c => c.homeAway === "home") || competitors[0];
     const away = competitors.find(c => c.homeAway === "away") || competitors[1];
-    const homeMeta = { id: String(home.team?.id || ""), name: home.team?.displayName || "Home" };
-    const awayMeta = { id: String(away.team?.id || ""), name: away.team?.displayName || "Away" };
+    const homeMeta = extractTeamMeta(home, "Home");
+    const awayMeta = extractTeamMeta(away, "Away");
 
     const stType = comp.status?.type || {};
     const isFinal = Boolean(stType.completed) || stType.name === "STATUS_FINAL";
@@ -536,7 +589,7 @@ async function renderSelectedGameDetails(forceFreshRoster = false) {
   const phaseLabel = game.phase === "PRE" ? "LATER" : (game.phase === "FINAL" ? "DONE" : "LIVE");
 
   headerEl.innerHTML = `<strong>[${game.sport}] ${game.matchup}</strong> <span class="meta">· ${game.scoreText} (${phaseLabel}) · Line: ${dir.toUpperCase()} ${target} ${stat.toUpperCase()}</span>`;
-  listEl.innerHTML = `<div class="meta" style="margin-top:8px;">Pulling fresh rosters, game logs & implied odds...</div>`;
+  listEl.innerHTML = `<div class="meta" style="margin-top:8px;">Pulling fresh rosters, head-to-head matchup history & odds...</div>`;
 
   if (!Array.isArray(game.players) || forceFreshRoster) {
     game.players = await fetchUpdatedGamePlayers(game.sport, game.gameId, game.homeMeta, game.awayMeta, true);
@@ -559,45 +612,62 @@ async function renderSelectedGameDetails(forceFreshRoster = false) {
     const currentVal = Number(p[stat] ?? 0);
     const currentHit = isHit(currentVal, target, dir);
 
-    const logHits = logs.filter(entry => isHit(Number(entry.stats?.[stat] ?? 0), target, dir)).length;
-    const totalGames = logs.length;
+    const h2hLogs = logs.filter(entry => isOpponentMatch(entry.oppMeta, p.oppMeta));
+    const h2hHits = h2hLogs.filter(entry => isHit(Number(entry.stats?.[stat] ?? 0), target, dir)).length;
+    const h2hRate = h2hLogs.length > 0 ? (h2hHits / h2hLogs.length) : null;
 
-    const hitRate = totalGames > 0
-      ? (logHits / totalGames)
-      : (currentHit ? 0.65 : 0.35);
+    const allHits = logs.filter(entry => isHit(Number(entry.stats?.[stat] ?? 0), target, dir)).length;
+    const allRate = logs.length > 0 ? (allHits / logs.length) : (currentHit ? 0.65 : 0.35);
 
-    const impliedPct = Math.round(hitRate * 100);
-    const fairOdds = probToAmerican(hitRate);
+    const blendedRate = h2hRate !== null ? ((h2hRate * 0.6) + (allRate * 0.4)) : allRate;
+    const impliedPct = Math.round(blendedRate * 100);
+    const fairOdds = probToAmerican(blendedRate);
 
-    return { p, currentVal, currentHit, logs, logHits, totalGames, impliedPct, fairOdds };
+    return {
+      p, currentVal, currentHit, logs, h2hLogs, h2hHits, h2hRate,
+      allHits, totalGames: logs.length, impliedPct, fairOdds
+    };
   }));
 
-  enriched.sort((a, b) => b.impliedPct - a.impliedPct || b.currentVal - a.currentVal);
+  enriched.sort((a, b) => (b.h2hLogs.length - a.h2hLogs.length) || (b.impliedPct - a.impliedPct) || (b.currentVal - a.currentVal));
 
-  listEl.innerHTML = enriched.map(({ p, currentVal, currentHit, logs, logHits, totalGames, impliedPct, fairOdds }) => {
+  listEl.innerHTML = enriched.map(({
+    p, currentVal, currentHit, logs, h2hLogs, h2hHits, h2hRate,
+    allHits, totalGames, impliedPct, fairOdds
+  }) => {
     const pills = logs.length
       ? logs.map(entry => {
           const val = Number(entry.stats?.[stat] ?? 0);
           const ok = isHit(val, target, dir);
-          return `<span class="g-pill ${ok ? "g-hit" : "g-miss"}">${entry.opp || "GM"}: ${val}</span>`;
+          const isH2H = isOpponentMatch(entry.oppMeta, p.oppMeta);
+          const tag = isH2H ? `VS ${entry.oppLabel || "OPP"}` : (entry.oppLabel || "GM");
+          return `<span class="g-pill ${ok ? "g-hit" : "g-miss"} ${isH2H ? "g-h2h" : ""}">${tag}: ${val}</span>`;
         }).join("")
       : `<span class="meta">No prior game log available</span>`;
 
-    const rateText = totalGames > 0 ? `${logHits}/${totalGames} (${impliedPct}%)` : `Est. ${impliedPct}%`;
-    const injBadge = p.injuryStatus ? `<span class="badge miss">${p.injuryStatus}</span>` : "";
+    const allRateText = totalGames > 0 ? `${allHits}/${totalGames} (${Math.round((allHits / totalGames) * 100)}%)` : `Est. ${impliedPct}%`;
+    const h2hText = h2hLogs.length > 0
+      ? `<span class="badge h2h-badge">H2H: ${h2hHits}/${h2hLogs.length} (${Math.round(h2hRate * 100)}%)</span>`
+      : `<span class="meta">No prior H2H game vs ${p.oppMeta?.abbr || p.oppMeta?.name || "opp"}</span>`;
 
     return `
       <div class="player-box">
         <div class="p-head">
           <div>
-            <strong>${p.name}</strong> <span class="meta">(${p.team})</span> ${injBadge}
+            <strong>${p.name}</strong> <span class="meta">(${p.team})</span>
             <span class="badge ${currentHit ? "hit" : (game.phase === "FINAL" ? "miss" : "pace")}">
               ${game.phase === "PRE" ? "LATER" : (currentHit ? "HIT NOW" : (game.phase === "FINAL" ? "MISS" : "IN GAME"))}: ${currentVal} ${stat.toUpperCase()}
             </span>
+            ${h2hText}
           </div>
           <div>
-            <span class="meta">Hit Log: <strong>${rateText}</strong> · Fair Odds: <strong>${fairOdds}</strong></span>
+            <span class="meta">All Games: <strong>${allRateText}</strong> · Model Odds: <strong>${fairOdds}</strong> (${impliedPct}%)</span>
           </div>
+        </div>
+        <div class="h2h-line">
+          ${h2hLogs.length > 0
+            ? `Played vs <strong>${p.oppMeta?.name}</strong> before — gold-outlined pills are head-to-head games against this opponent:`
+            : `Game log pills (${stat.toUpperCase()} vs ${dir.toUpperCase()} ${target}):`}
         </div>
         <div class="gamelog-strip">${pills}</div>
       </div>
