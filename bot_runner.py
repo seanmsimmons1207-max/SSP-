@@ -9,13 +9,22 @@ import requests
 STATE_FILE = "learning_state.json"
 LIVE_DATA_FILE = "live_edges.json"
 PREGAME_WINDOW_SEC = 5 * 60
+DEFAULT_PROP_LINES = {
+    "pts": 20.0,
+    "reb": 6.0,
+    "ast": 5.0,
+    "tpm": 2.5,
+    "passYds": 240.0,
+    "recYds": 65.0,
+    "rushYds": 70.0,
+}
 
-NEWS_AND_SOCIAL_FEEDS = [
-    "https://www.espn.com/espn/rss/nba/news",
-    "https://www.espn.com/espn/rss/nfl/news",
-    "https://www.reddit.com/r/nba/.rss",
-    "https://www.reddit.com/r/nfl/.rss",
-]
+NEWS_AND_SOCIAL_FEEDS = {
+    "espn_nba_rss": "https://www.espn.com/espn/rss/nba/news",
+    "espn_nfl_rss": "https://www.espn.com/espn/rss/nfl/news",
+    "reddit_nba_rss": "https://www.reddit.com/r/nba/.rss",
+    "reddit_nfl_rss": "https://www.reddit.com/r/nfl/.rss",
+}
 
 SCOREBOARD_URLS = {
     "NBA": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
@@ -35,19 +44,24 @@ def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+            weights = data.setdefault("weights", {})
             for k, v in default_weights.items():
-                data.setdefault("weights", {}).setdefault(k, v)
+                weights.setdefault(k, v)
             data.setdefault("peer_lessons", [])
             data.setdefault("history", [])
+            data.setdefault("prop_hit_log", [])
+            data.setdefault("settled_prop_game_ids", [])
             return data
     return {
         "weights": default_weights,
         "peer_lessons": [
-            "Check late scratch/questionable updates inside the 5-minute pre-game window.",
+            "Check late scratch/questionable tags inside the 5-minute pre-game window.",
             "Separate confirmed OUT/ruled-out tags from questionable/day-to-day news.",
-            "Track Brier calibration error and closing probability delta to tune weights safely.",
+            "Tune weights from Brier error and closing probability delta rather than short-term streaks.",
         ],
         "history": [],
+        "prop_hit_log": [],
+        "settled_prop_game_ids": [],
     }
 
 
@@ -62,7 +76,7 @@ def load_previous_games():
             with open(LIVE_DATA_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 return {
-                    g["gameId"]: g
+                    str(g["gameId"]): g
                     for g in data.get("tracked_games", [])
                     if g.get("gameId")
                 }
@@ -71,30 +85,43 @@ def load_previous_games():
     return {}
 
 
-def fetch_headlines(urls, limit_per_feed=10):
-    headers = {"User-Agent": "SSP-OddsBot/3.0"}
+def fetch_headlines(feed_map, limit_per_feed=10):
+    headers = {"User-Agent": "SSP-OddsBot/4.0"}
     headlines = []
     seen = set()
-    for url in urls:
+    health = {}
+
+    for name, url in feed_map.items():
         try:
             resp = requests.get(url, headers=headers, timeout=10)
             resp.raise_for_status()
             root = ET.fromstring(resp.content)
+            count = 0
             for item in root.findall(".//item")[:limit_per_feed]:
                 title = (item.findtext("title") or "").strip()
                 pub = (item.findtext("pubDate") or "").strip()
-                if title and title not in seen:
-                    seen.add(title)
-                    headlines.append({"title": title, "published": pub})
-        except Exception:
-            continue
-    return headlines
+                if title:
+                    count += 1
+                    if title not in seen:
+                        seen.add(title)
+                        headlines.append({"title": title, "published": pub, "feed": name})
+            health[name] = {"ok": True, "items": count}
+        except Exception as exc:
+            health[name] = {"ok": False, "error": str(exc)[:120]}
+
+    return headlines, health
 
 
 def score_text_signals(team_name, headlines):
     words = [w.lower() for w in team_name.split() if len(w) > 3]
-    hard_out_terms = ["ruled out", "out for", "season-ending", "torn", "surgery", "suspended", "will not play", "dnp"]
-    soft_doubt_terms = ["doubtful", "questionable", "day-to-day", "ankle", "hamstring", "knee", "concussion", "illness", "injury"]
+    hard_out_terms = [
+        "ruled out", "out for", "season-ending", "torn", "surgery",
+        "suspended", "will not play", "dnp", "inactive"
+    ]
+    soft_doubt_terms = [
+        "doubtful", "questionable", "day-to-day", "ankle",
+        "hamstring", "knee", "concussion", "illness", "injury"
+    ]
     boost_terms = ["cleared", "probable", "active", "returns", "upgraded", "starting", "full participant"]
 
     injury_penalty = 0.0
@@ -153,12 +180,12 @@ def parse_athlete_stats(group_name, labels, raw_stats, sport):
             elif lbl in ("3pm", "fg3m"):
                 stats["tpm"] = num
         elif sport == "NFL":
-            if lbl in ("yds", "pass yds", "passing yards") or ("yd" in lbl and "passing" in grp):
+            if lbl in ("yds", "pass yds", "passing yards") or ("yd" in lbl and "pass" in grp):
                 if "pass" in grp or "pass" in lbl:
                     stats["passYds"] = max(stats["passYds"], num)
-            if lbl in ("rec yds", "receiving yards") or ("yd" in lbl and "receiving" in grp):
+            if lbl in ("rec yds", "receiving yards") or ("yd" in lbl and "rec" in grp):
                 stats["recYds"] = max(stats["recYds"], num)
-            if lbl in ("rush yds", "rushing yards") or ("yd" in lbl and "rushing" in grp):
+            if lbl in ("rush yds", "rushing yards") or ("yd" in lbl and "rush" in grp):
                 stats["rushYds"] = max(stats["rushYds"], num)
 
     return stats
@@ -244,7 +271,6 @@ def extract_team_metrics(competitor, headlines, sport):
                 except ValueError:
                     pass
 
-    # Extract real team scoring/points-allowed if exposed in ESPN competitor statistics
     pts_for_pg = None
     pts_against_pg = None
     for st in competitor.get("statistics", []):
@@ -266,7 +292,6 @@ def extract_team_metrics(competitor, headlines, sport):
     else:
         def_rating = baseline_def - (form_index * (0.35 if sport == "NBA" else 0.12))
 
-    # Rest / schedule fatigue adjustment when restDays is present
     rest_days = competitor.get("restDays")
     rest_adj = 0.0
     if isinstance(rest_days, (int, float)):
@@ -290,6 +315,28 @@ def extract_team_metrics(competitor, headlines, sport):
     }
 
 
+def estimate_game_progress(status_type, sport):
+    """Returns approximate fraction of game completed (0.0 to 1.0) for live pace math."""
+    state_name = status_type.get("state", "pre")
+    if state_name == "post" or status_type.get("completed"):
+        return 1.0
+    if state_name != "in":
+        return 0.0
+
+    period = int(status_type.get("period") or 1)
+    total_periods = 4
+    clock_str = str(status_type.get("clock") or "")
+    try:
+        sec_rem = float(clock_str)
+    except ValueError:
+        sec_rem = 0.0
+
+    period_len_sec = 720.0 if sport == "NBA" else 900.0
+    period_frac = max(0.0, min(1.0, (period_len_sec - sec_rem) / period_len_sec))
+    progress = ((max(1, period) - 1) + period_frac) / total_periods
+    return round(max(0.05, min(0.98, progress)), 3)
+
+
 def calculate_edge(home_m, away_m, raw_h, raw_a, weights, sport):
     if raw_h and raw_a and (raw_h + raw_a) > 0:
         fair_home = raw_h / (raw_h + raw_a)
@@ -299,22 +346,31 @@ def calculate_edge(home_m, away_m, raw_h, raw_a, weights, sport):
         fair_home = 0.50
 
     def_scale = weights["def_weight"] if sport == "NBA" else (weights["def_weight"] * 2.2)
-    logit_shift = (
-        (away_m["def_rating"] - home_m["def_rating"]) * def_scale
-        + (home_m["form_index"] - away_m["form_index"]) * weights["form_weight"]
-        + (home_m["rest_adj"] - away_m["rest_adj"]) * weights["rest_weight"]
-        + (away_m["injury_penalty"] - home_m["injury_penalty"]) * weights["injury_weight"]
-        + (home_m["sentiment_score"] - away_m["sentiment_score"]) * weights["sentiment_weight"]
-        + weights["home_court"]
-    )
+    def_signal = (away_m["def_rating"] - home_m["def_rating"]) * def_scale
+    form_signal = (home_m["form_index"] - away_m["form_index"]) * weights["form_weight"]
+    rest_signal = (home_m["rest_adj"] - away_m["rest_adj"]) * weights["rest_weight"]
+    inj_signal = (away_m["injury_penalty"] - home_m["injury_penalty"]) * weights["injury_weight"]
+    sent_signal = (home_m["sentiment_score"] - away_m["sentiment_score"]) * weights["sentiment_weight"]
+
+    logit_shift = def_signal + form_signal + rest_signal + inj_signal + sent_signal + weights["home_court"]
     model_home = max(0.05, min(0.95, 1.0 / (1.0 + math.exp(-logit_shift * 4.0))))
     edge_pct = round((model_home - fair_home) * 100.0, 2)
+    clv_delta_pct = round((fair_home - 0.50) * 100.0, 2)
     q_kelly = max(0.0, round(((model_home - (1.0 - model_home)) / 1.0) * 25.0, 2))
+
     return {
         "model_prob_home": round(model_home * 100.0, 1),
         "fair_market_prob_home": round(fair_home * 100.0, 1),
         "edge_pct": edge_pct,
+        "clv_delta_pct": clv_delta_pct,
         "quarter_kelly_stake_pct": q_kelly,
+        "signals": {
+            "def": round(def_signal, 4),
+            "form": round(form_signal, 4),
+            "rest": round(rest_signal, 4),
+            "injury": round(inj_signal, 4),
+            "sentiment": round(sent_signal, 4),
+        },
     }
 
 
@@ -328,20 +384,55 @@ def assign_tier(edge_pct, model_prob, note_count):
     return "Pass"
 
 
+def record_settled_props(game_id, sport, matchup, players, state):
+    settled_ids = set(state.get("settled_prop_game_ids", []))
+    if game_id in settled_ids or not players:
+        return
+
+    stat_keys = ["pts", "reb", "ast", "tpm"] if sport == "NBA" else ["passYds", "recYds", "rushYds"]
+    new_entries = []
+
+    for p in players:
+        total_activity = sum(float(p.get(k, 0.0)) for k in stat_keys)
+        if total_activity <= 0:
+            continue
+        for k in stat_keys:
+            line = DEFAULT_PROP_LINES.get(k, 10.0)
+            actual = float(p.get(k, 0.0))
+            new_entries.append({
+                "gameId": game_id,
+                "sport": sport,
+                "matchup": matchup,
+                "player": p.get("name"),
+                "stat": k,
+                "line": line,
+                "actual": actual,
+                "hit": actual >= line,
+            })
+
+    if new_entries:
+        state["prop_hit_log"] = (state.get("prop_hit_log", []) + new_entries)[-500:]
+        settled_ids.add(game_id)
+        state["settled_prop_game_ids"] = list(settled_ids)[-300:]
+
+
 def main():
     state = load_state()
     existing_games = load_previous_games()
-    headlines = fetch_headlines(NEWS_AND_SOCIAL_FEEDS)
+    headlines, feed_health = fetch_headlines(NEWS_AND_SOCIAL_FEEDS)
 
     completed_outcomes = {}
     plays = []
     pregame_alerts = []
+    scoreboard_health = {}
     now_ts = time.time()
 
     for sport, url in SCOREBOARD_URLS.items():
         try:
             events = requests.get(url, timeout=15).json().get("events", [])
-        except Exception:
+            scoreboard_health[sport] = {"ok": True, "events": len(events)}
+        except Exception as exc:
+            scoreboard_health[sport] = {"ok": False, "error": str(exc)[:120]}
             continue
 
         for ev in events:
@@ -361,6 +452,7 @@ def main():
             state_name = status_type.get("state", "pre")
             is_final = bool(status_type.get("completed")) or status_type.get("name") == "STATUS_FINAL"
             is_live = state_name == "in" and not is_final
+            progress = estimate_game_progress(status_type, sport)
 
             start_ts = parse_start_epoch(ev)
             sec_to_start = int(start_ts - now_ts) if start_ts else None
@@ -384,10 +476,13 @@ def main():
                     "sport": sport,
                     "matchup": matchup,
                     "phase": "FINAL" if is_final else "LIVE",
+                    "progress": progress,
                     "statusText": status_type.get("shortDetail", "In Progress" if is_live else "Final"),
                     "updatedAt": datetime.now(timezone.utc).isoformat(),
                     "players": players,
                 }
+                if is_final:
+                    record_settled_props(ev_id, sport, matchup, players, state)
 
             odds = (comp.get("odds") or [{}])[0]
             raw_h = american_to_prob(odds.get("homeTeamOdds", {}).get("moneyLine"))
@@ -415,13 +510,13 @@ def main():
                 "research_headlines": notes[:4],
             })
 
-            # Keep latest pre-game/live market snapshot as closing proxy until game starts
             existing_entry = next((h for h in state["history"] if h.get("gameId") == ev_id and ev_id), None)
             if existing_entry:
                 if state_name == "pre":
                     existing_entry["model_prob_home"] = calc["model_prob_home"]
                     existing_entry["closing_market_home_pct"] = calc["fair_market_prob_home"]
                     existing_entry["edge_pct"] = calc["edge_pct"]
+                    existing_entry["signals"] = calc["signals"]
             else:
                 state["history"].append({
                     "gameId": ev_id,
@@ -430,10 +525,12 @@ def main():
                     "model_prob_home": calc["model_prob_home"],
                     "closing_market_home_pct": calc["fair_market_prob_home"],
                     "edge_pct": calc["edge_pct"],
+                    "signals": calc["signals"],
                     "settled": False,
                 })
 
     settled_now = 0
+    w = state["weights"]
     for item in state["history"]:
         if item.get("settled"):
             continue
@@ -452,16 +549,24 @@ def main():
         item["brier"] = round(brier, 4)
         settled_now += 1
 
-        step = 0.002 * err
-        state["weights"]["home_court"] = round(max(0.0, min(0.06, state["weights"]["home_court"] + step)), 5)
-        state["weights"]["def_weight"] = round(max(0.005, min(0.04, state["weights"]["def_weight"] + abs(step) * 0.25)), 5)
+        # Multi-factor bounded weight updates
+        lr = 0.0025
+        w["home_court"] = round(max(0.0, min(0.06, w["home_court"] + lr * err)), 5)
+        w["def_weight"] = round(max(0.005, min(0.04, w["def_weight"] + lr * abs(err) * 0.4)), 5)
+        w["form_weight"] = round(max(0.003, min(0.03, w["form_weight"] + lr * abs(err) * 0.25)), 5)
+        w["rest_weight"] = round(max(0.005, min(0.04, w["rest_weight"] + lr * abs(err) * 0.25)), 5)
+        w["injury_weight"] = round(max(0.50, min(2.00, w["injury_weight"] + (0.015 * err if abs(err) > 0.25 else 0.0))), 4)
 
     settled_items = [h for h in state["history"] if h.get("settled")]
     rolling_brier = round(sum(h.get("brier", 0.25) for h in settled_items[-30:]) / len(settled_items[-30:]), 4) if settled_items else None
     rolling_mae = round(sum(abs(h.get("error", 0.0)) for h in settled_items[-30:]) / len(settled_items[-30:]), 4) if settled_items else None
 
+    prop_log = state.get("prop_hit_log", [])
+    prop_hit_rate = round((sum(1 for x in prop_log if x.get("hit")) / len(prop_log)) * 100.0, 1) if prop_log else None
+
     if settled_now > 0:
-        lesson = f"Settled {settled_now} game(s) · 30-game MAE={rolling_mae} · Brier={rolling_brier}."
+        prop_part = f" · Prop Hit Rate={prop_hit_rate}%" if prop_hit_rate is not None else ""
+        lesson = f"Settled {settled_now} game(s) · 30G MAE={rolling_mae} · Brier={rolling_brier}{prop_part}."
         state["peer_lessons"] = (state["peer_lessons"] + [lesson])[-10:]
 
     state["history"] = state["history"][-250:]
@@ -476,10 +581,16 @@ def main():
         "updated_at_utc": datetime.now(timezone.utc).isoformat(),
         "pregame_window_matches": pregame_alerts,
         "research_items_scanned": len(headlines),
+        "source_health": {
+            "scoreboards": scoreboard_health,
+            "feeds": feed_health,
+        },
         "calibration": {
             "settled_games": len(settled_items),
             "rolling_30g_mae": rolling_mae,
             "rolling_30g_brier": rolling_brier,
+            "settled_props_tracked": len(prop_log),
+            "overall_prop_hit_rate_pct": prop_hit_rate,
         },
         "active_weights": state["weights"],
         "peer_lessons": state["peer_lessons"][-5:],
