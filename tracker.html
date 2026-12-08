@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SSP GitHub Live Stat & Edge Tracker</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 16px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 14px; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: #94a3b8; gap: 4px; }
+  input, select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 14px; }
+  button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px; }
+  .row { padding: 8px 0; border-top: 1px solid #334155; font-size: 13px; }
+  .row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .meter-bg { height: 6px; background: #0f172a; border-radius: 999px; overflow: hidden; margin-top: 5px; }
+  .meter-fill { height: 100%; background: #3b82f6; }
+  .meter-fill.done { background: #10b981; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .hit { background: #065f46; color: #6ee7b7; }
+  .pace { background: #1e3a8a; color: #93c5fd; }
+  .miss { background: #7f1d1d; color: #fca5a5; }
+  .meta { color: #94a3b8; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h2>SSP GitHub Live Stat & Edge Tracker</h2>
+  <div id="banner" class="meta" style="margin-bottom:10px;">Loading ./live_edges.json...</div>
+
+  <div class="bar">
+    <label>League
+      <select id="leagueFilter"><option value="ALL">All</option><option value="NBA">NBA</option><option value="NFL">NFL</option></select>
+    </label>
+    <label>Stat
+      <select id="statKey">
+        <option value="pts">Points</option>
+        <option value="reb">Rebounds</option>
+        <option value="ast">Assists</option>
+        <option value="tpm">3PM</option>
+        <option value="passYds">Pass Yards</option>
+        <option value="recYds">Rec Yards</option>
+        <option value="rushYds">Rush Yards</option>
+      </select>
+    </label>
+    <label>Direction
+      <select id="dirKey"><option value="over">Over / At Least (≥)</option><option value="under">Under (&lt;)</option></select>
+    </label>
+    <label>Target Line
+      <input id="targetVal" type="number" step="0.5" value="20" />
+    </label>
+    <label>Search Player / Team
+      <input id="searchBox" type="text" placeholder="Search player or team..." />
+    </label>
+    <button id="reloadBtn" type="button">Reload Latest JSON</button>
+  </div>
+
+  <h3>Model Edges</h3>
+  <div id="edgesBox" class="grid"></div>
+
+  <h3 style="margin-top:20px;">Live & Final Stat Proximity</h3>
+  <div id="hitSummary" class="meta" style="margin-bottom:8px;"></div>
+  <div id="gamesBox" class="grid"></div>
+
+<script>
+let DATA = null;
+
+function analyzeProximity(actualVal, targetVal, dir, isFinal) {
+  const actual = Number(actualVal ?? 0);
+  const target = Number(targetVal ?? 0);
+  const pct = target > 0 ? Math.min(100, Math.max(0, Math.round((actual / target) * 100))) : 100;
+
+  if (dir === "over") {
+    const needed = Math.max(0, Number((target - actual).toFixed(1)));
+    const diff = Number((actual - target).toFixed(1));
+    const hitNow = actual >= target;
+    return {
+      actual,
+      pct,
+      statusTag: hitNow ? "HIT" : (isFinal ? "MISS" : "ON PACE"),
+      cls: hitNow ? "hit" : (isFinal ? "miss" : "pace"),
+      detail: hitNow ? `Cleared (+${diff})` : `${needed} away (${pct}% of ${target})`,
+      hit: hitNow
+    };
+  } else {
+    const remainingRoom = Number((target - actual).toFixed(1));
+    const busted = actual >= target;
+    return {
+      actual,
+      pct,
+      statusTag: busted ? "MISS" : (isFinal ? "HIT" : "UNDER PACE"),
+      cls: busted ? "miss" : (isFinal ? "hit" : "pace"),
+      detail: busted ? `Over by +${Math.abs(remainingRoom).toFixed(1)}` : `${remainingRoom} buffer left under ${target}`,
+      hit: isFinal && !busted
+    };
+  }
+}
+
+function renderAll() {
+  if (!DATA) return;
+  const lg = document.getElementById("leagueFilter").value;
+  const stat = document.getElementById("statKey").value;
+  const dir = document.getElementById("dirKey").value;
+  const target = parseFloat(document.getElementById("targetVal").value) || 0;
+  const q = document.getElementById("searchBox").value.trim().toLowerCase();
+
+  document.getElementById("banner").textContent =
+    `Last Bot Commit: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0} · Pre-game alerts: ${(DATA.pregame_window_matches || []).join(", ") || "none"}`;
+
+  const plays = (DATA.plays || []).filter(p => (lg === "ALL" || p.sport === lg) && (!q || p.matchup.toLowerCase().includes(q)));
+  document.getElementById("edgesBox").innerHTML = plays.map(p => `
+    <div class="card">
+      <div><strong>[${p.sport}] ${p.matchup}</strong> <span class="meta">(${p.status})</span></div>
+      <div class="meta">Model: ${p.model_home_win_pct}% | Fair Mkt: ${p.fair_market_home_win_pct}% | Edge: <strong>${p.edge_pct}%</strong> | Tier: <strong>${p.tier}</strong></div>
+      <div class="meta">Def Proxy: ${p.away_def_proxy} vs ${p.home_def_proxy} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
+    </div>
+  `).join("") || "<div class='card meta'>No games in filter.</div>";
+
+  const games = (DATA.tracked_games || []).filter(g => lg === "ALL" || g.sport === lg);
+  let shown = 0, hits = 0;
+
+  const gameCards = games.map(g => {
+    const isFinal = g.phase === "FINAL";
+    const players = (g.players || []).filter(p =>
+      !q || p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || g.matchup.toLowerCase().includes(q)
+    );
+    if (!players.length) return "";
+
+    const rows = players.map(p => {
+      const info = analyzeProximity(p[stat], target, dir, isFinal);
+      shown += 1;
+      if (info.hit) hits += 1;
+      return `
+        <div class="row">
+          <div class="row-top">
+            <div><strong>${p.name}</strong> <span class="meta">(${p.team})</span></div>
+            <div>
+              <strong>${info.actual}</strong> <span class="meta">· ${info.detail}</span>
+              <span class="badge ${info.cls}">${info.statusTag}</span>
+            </div>
+          </div>
+          <div class="meter-bg"><div class="meter-fill ${info.hit ? "done" : ""}" style="width:${info.pct}%"></div></div>
+        </div>
+      `;
+    }).join("");
+
+    return `<div class="card"><div><strong>[${g.sport}] ${g.matchup}</strong> <span class="meta">${g.statusText}</span></div>${rows}</div>`;
+  }).filter(Boolean).join("");
+
+  document.getElementById("hitSummary").textContent =
+    `Games: ${games.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
+  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No live or completed boxscores yet.</div>";
+}
+
+async function loadJson() {
+  const res = await fetch(`./live_edges.json?t=${Date.now()}`);
+  if (res.ok) {
+    DATA = await res.json();
+    renderAll();
+  }
+}
+
+["leagueFilter", "statKey", "dirKey", "targetVal", "searchBox"].forEach(id => {
+  document.getElementById(id).addEventListener("input", renderAll);
+  document.getElementById(id).addEventListener("change", renderAll);
+});
+document.getElementById("reloadBtn").addEventListener("click", loadJson);
+
+loadJson();
+setInterval(loadJson, 60000);
+</script>
+</body>
+</html>
