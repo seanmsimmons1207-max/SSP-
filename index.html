@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SSP Live Slate & Hit Tracker</title>
+<title>SSP Single-File Live Stat & Slate Tracker</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 16px; }
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 10px; }
-  label { display: flex; flex-direction: column; font-size: 12px; color: #94a3b8; gap: 4px; position: relative; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: #94a3b8; gap: 4px; }
   input, select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; }
   button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; font-size: 14px; }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center; }
@@ -28,28 +28,15 @@
   .pace { background: #1e3a8a; color: #93c5fd; }
   .miss { background: #7f1d1d; color: #fca5a5; }
   .meta { color: #94a3b8; font-size: 12px; }
-  .status-note { background: #172554; border: 1px solid #2563eb; color: #bfdbfe; padding: 9px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px; display: none; }
-  .breakdown-box { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-  .pill { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
 </style>
 </head>
 <body>
-  <h2>SSP Live Slate & Hit Tracker</h2>
-  <div id="statusNote" class="status-note"></div>
-  <div id="banner" class="meta" style="margin-bottom:10px;">Loading slate...</div>
+  <h2>SSP Single-File Live Stat & Slate Tracker</h2>
+  <div id="banner" class="meta" style="margin-bottom:10px;">Loading today's games...</div>
 
   <div class="bar">
     <label>League
       <select id="leagueFilter"><option value="ALL">All</option><option value="NBA">NBA</option><option value="NFL">NFL</option></select>
-    </label>
-    <label>Risk Tier
-      <select id="tierFilter">
-        <option value="ALL">All Tiers</option>
-        <option value="Steady (Core)">Steady (Core)</option>
-        <option value="Small (Conservative)">Small (Conservative)</option>
-        <option value="Deeper (High Upside)">Deeper (High Upside)</option>
-        <option value="Pass">Pass</option>
-      </select>
     </label>
     <label>Stat
       <select id="statKey">
@@ -77,7 +64,7 @@
     <label>Search Player / Team
       <input id="searchBox" type="text" placeholder="Type or tap a player..." autocomplete="off" />
     </label>
-    <button id="reloadBtn" type="button">Reload Latest Data</button>
+    <button id="refreshBtn" type="button">Refresh Live Data</button>
   </div>
 
   <div class="presets">
@@ -91,50 +78,26 @@
   </div>
 
   <div id="playerSuggestions" class="suggestions"></div>
-  <div id="breakdownBar" class="breakdown-box"></div>
 
-  <h3>Games On Slate & Model Edges</h3>
-  <div id="edgesBox" class="grid"></div>
+  <h3>Today's Slate</h3>
+  <div id="slateBox" class="grid"></div>
 
-  <h3 style="margin-top:20px;">Day's Games & Live Stat Proximity</h3>
+  <h3 style="margin-top:20px;">Live & Final Stat Proximity</h3>
   <div id="hitSummary" class="meta" style="margin-bottom:8px;"></div>
   <div id="gamesBox" class="grid"></div>
 
 <script>
-const STAT_DEFAULTS = {
-  pts: 20,
-  reb: 6,
-  ast: 5,
-  tpm: 2.5,
-  passYds: 240,
-  recYds: 65,
-  rushYds: 70
-};
-
-const ESPN_BOARDS = {
+const STAT_DEFAULTS = { pts: 20, reb: 6, ast: 5, tpm: 2.5, passYds: 240, recYds: 65, rushYds: 70 };
+const BOARDS = {
   NBA: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
   NFL: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 };
 
-let DATA = null;
+let SLATE = { updatedAt: null, games: [] };
 
-function setNote(msg) {
-  const el = document.getElementById("statusNote");
-  if (!msg) {
-    el.style.display = "none";
-    el.textContent = "";
-  } else {
-    el.style.display = "block";
-    el.textContent = msg;
-  }
-}
-
-function getLocalDateStr() {
+function todayYmd() {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}${m}${d}`;
+  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
 }
 
 function parseAthleteRow(groupName, labels, rawStats, sport) {
@@ -166,14 +129,13 @@ function parseAthleteRow(groupName, labels, rawStats, sport) {
   return stats;
 }
 
-async function fetchEspnBoxscore(sport, eventId) {
+async function fetchBoxscore(sport, eventId) {
   const path = sport === "NBA" ? "basketball/nba/summary" : "football/nfl/summary";
   try {
     const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}?event=${eventId}`);
     if (!res.ok) return [];
     const data = await res.json();
     const map = new Map();
-
     for (const block of (data.boxscore?.players || [])) {
       const teamName = block.team?.displayName || "Unknown";
       for (const grp of (block.statistics || [])) {
@@ -198,58 +160,49 @@ async function fetchEspnBoxscore(sport, eventId) {
   }
 }
 
-async function fetchFallbackFromEspn() {
-  const dateStr = getLocalDateStr();
-  const plays = [];
-  const trackedGames = [];
+function estimateProgress(stType, sport) {
+  if (stType?.completed || stType?.state === "post") return 1;
+  if (stType?.state !== "in") return 0;
+  const period = Math.max(1, Number(stType?.period || 1));
+  const clockSec = Number(stType?.clock || 0);
+  const periodLen = sport === "NBA" ? 720 : 900;
+  const frac = Math.max(0, Math.min(1, (periodLen - clockSec) / periodLen));
+  return Math.max(0.05, Math.min(0.98, ((period - 1) + frac) / 4));
+}
 
-  for (const [sport, url] of Object.entries(ESPN_BOARDS)) {
+async function syncAll() {
+  const ymd = todayYmd();
+  const games = [];
+
+  for (const [sport, baseUrl] of Object.entries(BOARDS)) {
     try {
-      const res = await fetch(`${url}?dates=${dateStr}`);
+      const res = await fetch(`${baseUrl}?dates=${ymd}`);
       if (!res.ok) continue;
-      const json = await res.json();
-      for (const ev of (json.events || [])) {
+      const data = await res.json();
+      for (const ev of (data.events || [])) {
         const comp = (ev.competitions || [])[0] || {};
         const competitors = comp.competitors || [];
         if (competitors.length < 2) continue;
 
         const home = competitors.find(c => c.homeAway === "home") || competitors[0];
         const away = competitors.find(c => c.homeAway === "away") || competitors[1];
-        const homeName = home.team?.displayName || "Home";
-        const awayName = away.team?.displayName || "Away";
-        const matchup = `${awayName} @ ${homeName}`;
+        const matchup = `${away.team?.displayName || "Away"} @ ${home.team?.displayName || "Home"}`;
         const stType = comp.status?.type || {};
         const isFinal = Boolean(stType.completed) || stType.name === "STATUS_FINAL";
         const isLive = stType.state === "in" && !isFinal;
         const phase = isFinal ? "FINAL" : (isLive ? "LIVE" : "PRE");
         const statusText = stType.shortDetail || "Scheduled";
+        const scoreText = (isLive || isFinal) ? `${away.score ?? 0} - ${home.score ?? 0}` : statusText;
+        const players = (isLive || isFinal) ? await fetchBoxscore(sport, ev.id) : [];
 
-        plays.push({
+        games.push({
           gameId: ev.id,
           sport,
           matchup,
           phase,
-          status: statusText,
-          model_home_win_pct: 50.0,
-          fair_market_home_win_pct: 50.0,
-          edge_pct: 0.0,
-          tier: "Pass",
-          home_def_rating: "-",
-          away_def_rating: "-",
-          home_injury_penalty: 0,
-          away_injury_penalty: 0,
-          flagged_players: []
-        });
-
-        const players = (isLive || isFinal) ? await fetchEspnBoxscore(sport, ev.id) : [];
-        trackedGames.push({
-          gameId: ev.id,
-          sport,
-          matchup,
-          tier: "Pass",
-          phase,
-          progress: isFinal ? 1 : (isLive ? 0.5 : 0),
+          progress: estimateProgress(stType, sport),
           statusText,
+          scoreText,
           players
         });
       }
@@ -258,14 +211,8 @@ async function fetchFallbackFromEspn() {
     }
   }
 
-  return {
-    slate_date: `${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}`,
-    updated_at_utc: new Date().toISOString(),
-    research_items_scanned: 0,
-    calibration: {},
-    plays,
-    tracked_games: trackedGames
-  };
+  SLATE = { updatedAt: new Date().toLocaleTimeString(), games };
+  render();
 }
 
 function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
@@ -273,9 +220,7 @@ function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
   const target = Number(targetVal ?? 0);
   const rawRatio = target > 0 ? (actual / target) : 1;
   const pct = Math.min(100, Math.max(0, Math.round(rawRatio * 100)));
-  const proj = (!isFinal && progress > 0.08)
-    ? Number((actual / progress).toFixed(1))
-    : null;
+  const proj = (!isFinal && progress > 0.08) ? Number((actual / progress).toFixed(1)) : null;
 
   if (dir === "over") {
     const needed = Math.max(0, Number((target - actual).toFixed(1)));
@@ -283,8 +228,7 @@ function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
     const hitNow = actual >= target;
     const paceSuffix = proj !== null ? ` · Pace ${proj}` : "";
     return {
-      actual,
-      pct,
+      actual, pct,
       rankScore: rawRatio + (proj !== null ? (proj / Math.max(1, target)) * 0.25 : 0),
       statusTag: hitNow ? "HIT" : (isFinal ? "MISS" : "ON PACE"),
       cls: hitNow ? "hit" : (isFinal ? "miss" : "pace"),
@@ -292,16 +236,15 @@ function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
       hit: hitNow
     };
   } else {
-    const remainingRoom = Number((target - actual).toFixed(1));
+    const rem = Number((target - actual).toFixed(1));
     const busted = actual >= target;
     const paceSuffix = proj !== null ? ` · Pace ${proj}` : "";
     return {
-      actual,
-      pct,
-      rankScore: remainingRoom,
+      actual, pct,
+      rankScore: rem,
       statusTag: busted ? "MISS" : (isFinal ? "HIT" : "UNDER PACE"),
       cls: busted ? "miss" : (isFinal ? "hit" : "pace"),
-      detail: busted ? `Over by +${Math.abs(remainingRoom).toFixed(1)}${paceSuffix}` : `${remainingRoom} left under ${target}${paceSuffix}`,
+      detail: busted ? `Over by +${Math.abs(rem).toFixed(1)}${paceSuffix}` : `${rem} left under ${target}${paceSuffix}`,
       hit: isFinal && !busted
     };
   }
@@ -310,21 +253,10 @@ function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
 function renderPlayerChips() {
   const box = document.getElementById("playerSuggestions");
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
-  if (!DATA) {
-    box.innerHTML = "";
-    return;
-  }
-
-  const namesSet = new Set();
-  for (const g of (DATA.tracked_games || [])) {
-    for (const p of (g.players || [])) {
-      if (p.name) namesSet.add(p.name);
-    }
-  }
-  const allNames = Array.from(namesSet);
-  const matches = q
-    ? allNames.filter(n => n.toLowerCase().includes(q)).slice(0, 12)
-    : allNames.slice(0, 10);
+  const names = Array.from(new Set(
+    SLATE.games.flatMap(g => (g.players || []).map(p => p.name)).filter(Boolean)
+  ));
+  const matches = (q ? names.filter(n => n.toLowerCase().includes(q)) : names).slice(0, 12);
 
   if (!matches.length && !q) {
     box.innerHTML = "";
@@ -334,10 +266,7 @@ function renderPlayerChips() {
   const chips = matches.map(name =>
     `<button type="button" class="chip" data-player="${name.replace(/"/g, "&quot;")}">${name}</button>`
   );
-
-  if (q) {
-    chips.unshift(`<button type="button" class="chip clear-chip" id="clearSearchChip">Clear "${q}"</button>`);
-  }
+  if (q) chips.unshift(`<button type="button" class="chip clear-chip" id="clearChip">Clear "${q}"</button>`);
 
   box.innerHTML = chips.length
     ? `<span class="meta" style="margin-right:4px;">Tap Player:</span>${chips.join("")}`
@@ -346,101 +275,51 @@ function renderPlayerChips() {
   box.querySelectorAll(".chip[data-player]").forEach(btn => {
     btn.addEventListener("click", () => {
       document.getElementById("searchBox").value = btn.dataset.player;
-      renderAll();
+      render();
     });
   });
-
-  const clearBtn = document.getElementById("clearSearchChip");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      document.getElementById("searchBox").value = "";
-      renderAll();
-    });
-  }
+  document.getElementById("clearChip")?.addEventListener("click", () => {
+    document.getElementById("searchBox").value = "";
+    render();
+  });
 }
 
-function renderBreakdowns(cal) {
-  const byStat = cal.by_stat || {};
-  const byTier = cal.by_tier || {};
-  const pills = [];
-  Object.entries(byStat).forEach(([k, v]) => {
-    pills.push(`<div class="pill"><strong>${k.toUpperCase()}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
-  });
-  Object.entries(byTier).forEach(([k, v]) => {
-    pills.push(`<div class="pill"><strong>${k}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
-  });
-  document.getElementById("breakdownBar").innerHTML = pills.join("");
-}
-
-function renderAll() {
-  if (!DATA) return;
+function render() {
   renderPlayerChips();
-
   const lg = document.getElementById("leagueFilter").value;
-  const tr = document.getElementById("tierFilter").value;
   const stat = document.getElementById("statKey").value;
   const dir = document.getElementById("dirKey").value;
   const target = parseFloat(document.getElementById("targetVal").value) || 0;
   const sortMode = document.getElementById("sortMode").value;
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
 
-  const cal = DATA.calibration || {};
-  renderBreakdowns(cal);
-
-  const metrics = [];
-  if (cal.rolling_30g_mae !== null && cal.rolling_30g_mae !== undefined) metrics.push(`30G MAE: ${cal.rolling_30g_mae}`);
-  if (cal.rolling_30g_brier !== null && cal.rolling_30g_brier !== undefined) metrics.push(`Brier: ${cal.rolling_30g_brier}`);
-  if (cal.overall_prop_hit_rate_pct !== null && cal.overall_prop_hit_rate_pct !== undefined) metrics.push(`Prop Hit%: ${cal.overall_prop_hit_rate_pct}%`);
-
   document.getElementById("banner").textContent =
-    `Slate: ${DATA.slate_date || "today"} · Updated: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0}${metrics.length ? " · " + metrics.join(" | ") : ""}`;
+    `Last Sync: ${SLATE.updatedAt || "pending"} · Games Found: ${SLATE.games.length}`;
 
-  const plays = (DATA.plays || []).filter(p =>
-    (lg === "ALL" || p.sport === lg) &&
-    (tr === "ALL" || p.tier === tr) &&
-    (!q || p.matchup.toLowerCase().includes(q) || (p.flagged_players || []).some(fp => fp.toLowerCase().includes(q)))
-  );
-
-  document.getElementById("edgesBox").innerHTML = plays.map(p => {
-    const flags = (p.flagged_players || []).length
-      ? `<div class="meta">Roster Flags: <strong>${p.flagged_players.join(", ")}</strong></div>`
-      : "";
-    return `
-      <div class="card">
-        <div><strong>[${p.sport}] ${p.matchup}</strong> <span class="meta">(${p.status})</span></div>
-        <div class="meta">Model: ${p.model_home_win_pct}% | Fair Mkt: ${p.fair_market_home_win_pct}% | Edge: <strong>${p.edge_pct}%</strong> | Tier: <strong>${p.tier}</strong></div>
-        <div class="meta">Def Rating: ${p.away_def_rating} vs ${p.home_def_rating} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
-        ${flags}
-      </div>
-    `;
-  }).join("") || "<div class='card meta'>No games match current filters.</div>";
-
-  const games = (DATA.tracked_games || []).filter(g =>
+  const filteredGames = SLATE.games.filter(g =>
     (lg === "ALL" || g.sport === lg) &&
-    (tr === "ALL" || (g.tier || "Pass") === tr)
+    (!q || g.matchup.toLowerCase().includes(q) || (g.players || []).some(p => p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q)))
   );
+
+  document.getElementById("slateBox").innerHTML = filteredGames.map(g => `
+    <div class="card">
+      <div><strong>[${g.sport}] ${g.matchup}</strong></div>
+      <div class="meta">${g.scoreText} (${g.phase})</div>
+    </div>
+  `).join("") || "<div class='card meta'>No games on today's slate for this filter.</div>";
+
   let shown = 0, hits = 0;
-
-  const gameCards = games.map(g => {
+  const gameCards = filteredGames.map(g => {
     const isFinal = g.phase === "FINAL";
-    const progress = Number(g.progress ?? (isFinal ? 1 : 0.5));
-    const players = g.players || [];
+    const rowsList = (g.players || [])
+      .filter(p => !q || p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || g.matchup.toLowerCase().includes(q))
+      .map(p => ({ p, info: analyzeProximity(p[stat], target, dir, isFinal, g.progress) }));
 
-    const filteredPlayers = players
-      .filter(p =>
-        !q || p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || g.matchup.toLowerCase().includes(q)
-      )
-      .map(p => ({ player: p, info: analyzeProximity(p[stat], target, dir, isFinal, progress) }));
+    if (q && !rowsList.length) return "";
+    rowsList.sort((a, b) => sortMode === "actual_desc" ? b.info.actual - a.info.actual : b.info.rankScore - a.info.rankScore);
 
-    if (q && !filteredPlayers.length) return "";
-
-    filteredPlayers.sort((a, b) => sortMode === "actual_desc"
-      ? b.info.actual - a.info.actual
-      : b.info.rankScore - a.info.rankScore
-    );
-
-    const rows = filteredPlayers.length
-      ? filteredPlayers.map(({ player: p, info }) => {
+    const rowsHtml = rowsList.length
+      ? rowsList.map(({ p, info }) => {
           shown += 1;
           if (info.hit) hits += 1;
           return `
@@ -456,55 +335,36 @@ function renderAll() {
             </div>
           `;
         }).join("")
-      : `<div class="row meta">Scheduled / pre-game (${g.statusText}) — boxscore stats populate once game starts.</div>`;
+      : `<div class="row meta">Scheduled (${g.statusText}) — live stats appear once game begins.</div>`;
 
-    return `<div class="card"><div><strong>[${g.sport}] ${g.matchup}</strong> <span class="meta">${g.statusText}</span></div>${rows}</div>`;
+    return `<div class="card"><div><strong>[${g.sport}] ${g.matchup}</strong> <span class="meta">${g.scoreText}</span></div>${rowsHtml}</div>`;
   }).filter(Boolean).join("");
 
   document.getElementById("hitSummary").textContent =
-    `Day's Games: ${games.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
-  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No games on slate for current filters.</div>";
+    `Games: ${filteredGames.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
+  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No player stats match current filters.</div>";
 }
 
-async function loadSlate() {
-  try {
-    const res = await fetch(`./live_edges.json?t=${Date.now()}`);
-    if (res.ok) {
-      DATA = await res.json();
-      setNote("");
-      renderAll();
-      return;
-    }
-  } catch {
-    // fall back to live ESPN fetch below
+document.getElementById("statKey").addEventListener("change", e => {
+  if (STAT_DEFAULTS[e.target.value] !== undefined) {
+    document.getElementById("targetVal").value = STAT_DEFAULTS[e.target.value];
   }
-
-  DATA = await fetchFallbackFromEspn();
-  setNote("live_edges.json isn't published yet, so showing today's slate directly from ESPN. Run the GitHub Action workflow once to generate live_edges.json and learning_state.json.");
-  renderAll();
-}
-
-document.getElementById("statKey").addEventListener("change", (e) => {
-  const nextDefault = STAT_DEFAULTS[e.target.value];
-  if (nextDefault !== undefined) {
-    document.getElementById("targetVal").value = nextDefault;
-  }
-  renderAll();
+  render();
 });
-["leagueFilter", "tierFilter", "dirKey", "targetVal", "sortMode", "searchBox"].forEach(id => {
-  document.getElementById(id).addEventListener("input", renderAll);
-  document.getElementById(id).addEventListener("change", renderAll);
+["leagueFilter", "dirKey", "targetVal", "sortMode", "searchBox"].forEach(id => {
+  document.getElementById(id).addEventListener("input", render);
+  document.getElementById(id).addEventListener("change", render);
 });
 document.querySelectorAll(".preset-btn").forEach(btn => {
   btn.addEventListener("click", () => {
     document.getElementById("targetVal").value = btn.dataset.line;
-    renderAll();
+    render();
   });
 });
-document.getElementById("reloadBtn").addEventListener("click", loadSlate);
+document.getElementById("refreshBtn").addEventListener("click", syncAll);
 
-loadSlate();
-setInterval(loadSlate, 60000);
+syncAll();
+setInterval(syncAll, 60000);
 </script>
 </body>
 </html>
