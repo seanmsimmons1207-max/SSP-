@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SSP Pro Live Stat & Edge Tracker</title>
+<title>SSP Pro — Live Odds, Proximity & Hit Tracker</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 16px; }
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 10px; }
   label { display: flex; flex-direction: column; font-size: 12px; color: #94a3b8; gap: 4px; }
   input, select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; }
   button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; font-size: 14px; }
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; align-items: center; }
   .preset-btn { padding: 5px 10px; background: #1e293b; border: 1px solid #334155; border-radius: 999px; font-size: 12px; color: #e2e8f0; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px; }
@@ -24,15 +24,26 @@
   .pace { background: #1e3a8a; color: #93c5fd; }
   .miss { background: #7f1d1d; color: #fca5a5; }
   .meta { color: #94a3b8; font-size: 12px; }
+  .breakdown-box { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .pill { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
 </style>
 </head>
 <body>
-  <h2>SSP Pro Live Stat & Edge Tracker</h2>
+  <h2>SSP Pro — Live Odds, Proximity & Hit Tracker</h2>
   <div id="banner" class="meta" style="margin-bottom:10px;">Loading ./live_edges.json...</div>
 
   <div class="bar">
     <label>League
       <select id="leagueFilter"><option value="ALL">All</option><option value="NBA">NBA</option><option value="NFL">NFL</option></select>
+    </label>
+    <label>Risk Tier
+      <select id="tierFilter">
+        <option value="ALL">All Tiers</option>
+        <option value="Steady (Core)">Steady (Core)</option>
+        <option value="Small (Conservative)">Small (Conservative)</option>
+        <option value="Deeper (High Upside)">Deeper (High Upside)</option>
+        <option value="Pass">Pass</option>
+      </select>
     </label>
     <label>Stat
       <select id="statKey">
@@ -58,7 +69,7 @@
   </div>
 
   <div class="presets">
-    <span class="meta" style="align-self:center; margin-right:4px;">Quick Line:</span>
+    <span class="meta" style="margin-right:4px;">Quick Line:</span>
     <button type="button" class="preset-btn" data-line="5">5</button>
     <button type="button" class="preset-btn" data-line="10">10</button>
     <button type="button" class="preset-btn" data-line="15">15</button>
@@ -67,7 +78,9 @@
     <button type="button" class="preset-btn" data-line="30">30</button>
   </div>
 
-  <h3>Model Edges</h3>
+  <div id="breakdownBar" class="breakdown-box"></div>
+
+  <h3>Model Edges & Roster/Injury Flags</h3>
   <div id="edgesBox" class="grid"></div>
 
   <h3 style="margin-top:20px;">Live & Final Stat Proximity</h3>
@@ -113,15 +126,33 @@ function analyzeProximity(actualVal, targetVal, dir, isFinal, progress) {
   }
 }
 
+function renderBreakdowns(cal) {
+  const byStat = cal.by_stat || {};
+  const byTier = cal.by_tier || {};
+  const pills = [];
+
+  Object.entries(byStat).forEach(([k, v]) => {
+    pills.push(`<div class="pill"><strong>${k.toUpperCase()}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
+  });
+  Object.entries(byTier).forEach(([k, v]) => {
+    pills.push(`<div class="pill"><strong>${k}</strong>: ${v.hit_rate_pct}% (${v.hits}/${v.total})</div>`);
+  });
+
+  document.getElementById("breakdownBar").innerHTML = pills.join("");
+}
+
 function renderAll() {
   if (!DATA) return;
   const lg = document.getElementById("leagueFilter").value;
+  const tr = document.getElementById("tierFilter").value;
   const stat = document.getElementById("statKey").value;
   const dir = document.getElementById("dirKey").value;
   const target = parseFloat(document.getElementById("targetVal").value) || 0;
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
 
   const cal = DATA.calibration || {};
+  renderBreakdowns(cal);
+
   const metrics = [];
   if (cal.rolling_30g_mae !== null && cal.rolling_30g_mae !== undefined) metrics.push(`30G MAE: ${cal.rolling_30g_mae}`);
   if (cal.rolling_30g_brier !== null && cal.rolling_30g_brier !== undefined) metrics.push(`Brier: ${cal.rolling_30g_brier}`);
@@ -130,16 +161,30 @@ function renderAll() {
   document.getElementById("banner").textContent =
     `Updated: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0}${metrics.length ? " · " + metrics.join(" | ") : ""} · Pre-game: ${(DATA.pregame_window_matches || []).join(", ") || "none"}`;
 
-  const plays = (DATA.plays || []).filter(p => (lg === "ALL" || p.sport === lg) && (!q || p.matchup.toLowerCase().includes(q)));
-  document.getElementById("edgesBox").innerHTML = plays.map(p => `
-    <div class="card">
-      <div><strong>[${p.sport}] ${p.matchup}</strong> <span class="meta">(${p.status})</span></div>
-      <div class="meta">Model: ${p.model_home_win_pct}% | Fair Mkt: ${p.fair_market_home_win_pct}% | Edge: <strong>${p.edge_pct}%</strong> | Tier: <strong>${p.tier}</strong></div>
-      <div class="meta">Def Rating: ${p.away_def_rating} vs ${p.home_def_rating} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
-    </div>
-  `).join("") || "<div class='card meta'>No games in filter.</div>";
+  const plays = (DATA.plays || []).filter(p =>
+    (lg === "ALL" || p.sport === lg) &&
+    (tr === "ALL" || p.tier === tr) &&
+    (!q || p.matchup.toLowerCase().includes(q) || (p.flagged_players || []).some(fp => fp.toLowerCase().includes(q)))
+  );
 
-  const games = (DATA.tracked_games || []).filter(g => lg === "ALL" || g.sport === lg);
+  document.getElementById("edgesBox").innerHTML = plays.map(p => {
+    const flags = (p.flagged_players || []).length
+      ? `<div class="meta">Roster Flags: <strong>${p.flagged_players.join(", ")}</strong></div>`
+      : "";
+    return `
+      <div class="card">
+        <div><strong>[${p.sport}] ${p.matchup}</strong> <span class="meta">(${p.status})</span></div>
+        <div class="meta">Model: ${p.model_home_win_pct}% | Fair Mkt: ${p.fair_market_home_win_pct}% | Edge: <strong>${p.edge_pct}%</strong> | Tier: <strong>${p.tier}</strong></div>
+        <div class="meta">Def Rating: ${p.away_def_rating} vs ${p.home_def_rating} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
+        ${flags}
+      </div>
+    `;
+  }).join("") || "<div class='card meta'>No games match current filters.</div>";
+
+  const games = (DATA.tracked_games || []).filter(g =>
+    (lg === "ALL" || g.sport === lg) &&
+    (tr === "ALL" || (g.tier || "Pass") === tr)
+  );
   let shown = 0, hits = 0;
 
   const gameCards = games.map(g => {
@@ -173,7 +218,7 @@ function renderAll() {
 
   document.getElementById("hitSummary").textContent =
     `Games: ${games.length} · Hits: ${hits}/${shown} at ${dir.toUpperCase()} ${target} (${stat.toUpperCase()})`;
-  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No live or completed boxscores yet.</div>";
+  document.getElementById("gamesBox").innerHTML = gameCards || "<div class='card meta'>No live or completed boxscores match current filters.</div>";
 }
 
 async function loadJson() {
@@ -184,7 +229,7 @@ async function loadJson() {
   }
 }
 
-["leagueFilter", "statKey", "dirKey", "targetVal", "searchBox"].forEach(id => {
+["leagueFilter", "tierFilter", "statKey", "dirKey", "targetVal", "searchBox"].forEach(id => {
   document.getElementById(id).addEventListener("input", renderAll);
   document.getElementById(id).addEventListener("change", renderAll);
 });
