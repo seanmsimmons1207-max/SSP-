@@ -1,3 +1,6 @@
+Here is an updated single-file `index.html` that fixes why players weren't showing up—handling both flat and grouped ESPN roster payloads, checking `leaders`/`rosters` in addition to `boxscore.players`, and showing a clear count/status on the selected game so you can see right away what loaded.
+
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -15,6 +18,7 @@
   .preset-btn { padding: 5px 10px; background: #1e293b; border: 1px solid #334155; border-radius: 999px; font-size: 12px; color: #e2e8f0; }
   .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; align-items: center; }
   .chip { background: #172554; border: 1px solid #3b82f6; color: #dbeafe; border-radius: 999px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  .chip:hover { background: #1d4ed8; }
   .chip.clear-chip { background: #334155; border-color: #475569; color: #f8fafc; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 12px; }
   .game-card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
@@ -158,6 +162,25 @@ function parseStatValue(groupName, labels, rawStats, sport) {
   return stats;
 }
 
+function extractAthletesFromPayload(obj) {
+  const found = [];
+  if (!obj) return found;
+
+  if (Array.isArray(obj.athletes)) {
+    for (const item of obj.athletes) {
+      if (item?.athlete) found.push(item.athlete);
+      else if (item?.displayName || item?.fullName) found.push(item);
+      if (Array.isArray(item?.items)) {
+        for (const sub of item.items) {
+          if (sub?.athlete) found.push(sub.athlete);
+          else if (sub?.displayName || sub?.fullName) found.push(sub);
+        }
+      }
+    }
+  }
+  return found;
+}
+
 async function fetchTeamRoster(sport, teamId, teamName, oppName) {
   if (!teamId) return [];
   const cacheKey = `${sport}:${teamId}`;
@@ -166,24 +189,49 @@ async function fetchTeamRoster(sport, teamId, teamName, oppName) {
   }
 
   const base = sport === "NBA" ? "basketball/nba/teams" : "football/nfl/teams";
-  try {
-    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}?enable=roster`, { cache: "no-store" });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const athletes = data.team?.athletes || [];
-    const list = athletes.slice(0, 14).map(ath => ({
-      key: `roster_${teamId}_${ath.id || ath.displayName}`,
-      athleteId: ath.id,
-      name: ath.displayName || ath.fullName || "Unknown",
-      team: teamName,
-      opp: oppName,
-      pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
-    }));
-    ROSTER_CACHE.set(cacheKey, list);
-    return list;
-  } catch {
-    return [];
+  const urls = [
+    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}?enable=roster`,
+    `https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}/roster`
+  ];
+
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const rawAthletes = [
+        ...extractAthletesFromPayload(data.team),
+        ...extractAthletesFromPayload(data)
+      ];
+
+      const dedup = new Map();
+      for (const ath of rawAthletes) {
+        const name = ath?.displayName || ath?.fullName || ath?.name;
+        if (!name) continue;
+        const id = ath?.id || name;
+        if (!dedup.has(id)) {
+          dedup.set(id, {
+            key: `roster_${teamId}_${id}`,
+            athleteId: ath?.id || "",
+            name,
+            team: teamName,
+            opp: oppName,
+            pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
+          });
+        }
+      }
+
+      if (dedup.size > 0) {
+        const list = Array.from(dedup.values()).slice(0, 16);
+        ROSTER_CACHE.set(cacheKey, list);
+        return list;
+      }
+    } catch {
+      // try next url
+    }
   }
+
+  return [];
 }
 
 async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
@@ -194,6 +242,7 @@ async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
     const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}?event=${eventId}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
+
       for (const block of (data.boxscore?.players || [])) {
         const teamName = block.team?.displayName || "Unknown";
         const oppName = teamName === homeMeta.name ? awayMeta.name : homeMeta.name;
@@ -201,7 +250,7 @@ async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
           const grpName = grp.name || grp.type || "";
           const labels = grp.labels || [];
           for (const ath of (grp.athletes || [])) {
-            const athleteId = ath.athlete?.id;
+            const athleteId = ath.athlete?.id || "";
             const name = ath.athlete?.displayName || ath.athlete?.fullName;
             if (!name) continue;
             const key = `${eventId}_${athleteId || name}`;
@@ -217,6 +266,28 @@ async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
           }
         }
       }
+
+      if (map.size === 0) {
+        for (const teamLeaderBlock of (data.leaders || [])) {
+          const teamName = teamLeaderBlock.team?.displayName || "Team";
+          const oppName = teamName === homeMeta.name ? awayMeta.name : homeMeta.name;
+          for (const cat of (teamLeaderBlock.leaders || [])) {
+            for (const item of (cat.leaders || [])) {
+              const ath = item.athlete || {};
+              const name = ath.displayName || ath.fullName;
+              if (!name) continue;
+              const athleteId = ath.id || "";
+              const key = `${eventId}_${athleteId || name}`;
+              if (!map.has(key)) {
+                map.set(key, {
+                  key, athleteId, name, team: teamName, opp: oppName,
+                  pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
+                });
+              }
+            }
+          }
+        }
+      }
     }
   } catch {
     // fallback below
@@ -226,7 +297,6 @@ async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
     return Array.from(map.values());
   }
 
-  // Fallback to active team rosters so pre-game / unpopulated boxscores still show players
   const [awayRoster, homeRoster] = await Promise.all([
     fetchTeamRoster(sport, awayMeta.id, awayMeta.name, homeMeta.name),
     fetchTeamRoster(sport, homeMeta.id, homeMeta.name, awayMeta.name)
@@ -308,6 +378,7 @@ function getTargetDates(mode) {
 }
 
 async function syncAll() {
+  document.getElementById("banner").textContent = "Syncing live slate from ESPN...";
   const mode = document.getElementById("windowFilter").value;
   const dates = getTargetDates(mode);
   const eventMap = new Map();
@@ -335,8 +406,8 @@ async function syncAll() {
 
     const home = competitors.find(c => c.homeAway === "home") || competitors[0];
     const away = competitors.find(c => c.homeAway === "away") || competitors[1];
-    const homeMeta = { id: home.team?.id || "", name: home.team?.displayName || "Home" };
-    const awayMeta = { id: away.team?.id || "", name: away.team?.displayName || "Away" };
+    const homeMeta = { id: String(home.team?.id || ""), name: home.team?.displayName || "Home" };
+    const awayMeta = { id: String(away.team?.id || ""), name: away.team?.displayName || "Away" };
 
     const stType = comp.status?.type || {};
     const isFinal = Boolean(stType.completed) || stType.name === "STATUS_FINAL";
@@ -378,7 +449,7 @@ function renderPlayerChips() {
   const names = Array.from(new Set(
     (selGame?.players || []).map(p => p.name).filter(Boolean)
   ));
-  const matches = (q ? names.filter(n => n.toLowerCase().includes(q)) : names).slice(0, 14);
+  const matches = (q ? names.filter(n => n.toLowerCase().includes(q)) : names).slice(0, 16);
 
   if (!matches.length && !q) {
     box.innerHTML = "";
@@ -424,10 +495,11 @@ function render() {
 
   document.getElementById("slateBox").innerHTML = visibleGames.map(g => {
     const activeCls = g.gameId === SELECTED_GAME_ID ? "selected" : "";
+    const countLabel = Array.isArray(g.players) ? ` · ${g.players.length} players` : "";
     return `
       <div class="game-card ${activeCls}" data-gid="${g.gameId}">
         <div><strong>[${g.sport}] ${g.matchup}</strong></div>
-        <div class="meta">${g.scoreText} · ${g.phase}</div>
+        <div class="meta">${g.scoreText} · ${g.phase}${countLabel}</div>
       </div>
     `;
   }).join("") || "<div class='meta'>No games found for this filter.</div>";
@@ -461,8 +533,9 @@ async function renderSelectedGameDetails() {
   headerEl.innerHTML = `<strong>[${game.sport}] ${game.matchup}</strong> <span class="meta">· ${game.scoreText} (${game.phase}) · Line: ${dir.toUpperCase()} ${target} ${stat.toUpperCase()}</span>`;
   listEl.innerHTML = `<div class="meta" style="margin-top:8px;">Loading players, game logs & implied odds...</div>`;
 
-  if (!game.players) {
+  if (!Array.isArray(game.players)) {
     game.players = await fetchGamePlayers(game.sport, game.gameId, game.homeMeta, game.awayMeta);
+    render();
   }
 
   renderPlayerChips();
@@ -472,7 +545,7 @@ async function renderSelectedGameDetails() {
   );
 
   if (!players.length) {
-    listEl.innerHTML = `<div class="meta" style="margin-top:8px;">No players found for this game yet.</div>`;
+    listEl.innerHTML = `<div class="meta" style="margin-top:8px;">No roster or boxscore players returned for ${game.matchup} yet. Try another game or tap Sync Live Now.</div>`;
     return;
   }
 
@@ -560,3 +633,5 @@ setInterval(syncAll, 30000);
 </script>
 </body>
 </html>
+
+```
