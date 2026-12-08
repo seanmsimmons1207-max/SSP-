@@ -48,8 +48,8 @@
     </label>
     <label>Slate Window
       <select id="windowFilter">
-        <option value="TODAY">Today</option>
         <option value="3DAY">Yesterday + Today + Tomorrow</option>
+        <option value="TODAY">Today</option>
         <option value="DEFAULT">Current ESPN Board</option>
       </select>
     </label>
@@ -91,7 +91,7 @@
 
   <div id="playerSuggestions" class="suggestions"></div>
 
-  <h3>Click Any Game to View Player Stats, Every-Game Hits & Odds</h3>
+  <h3>Click Any Game to View Players, Every-Game Hits & Odds</h3>
   <div id="slateBox" class="grid"></div>
 
   <div id="selectedGamePanel" class="detail-panel">
@@ -109,6 +109,7 @@ const BOARDS = {
 let SLATE = { updatedAt: null, games: [] };
 let SELECTED_GAME_ID = null;
 const GAMELOG_CACHE = new Map();
+const ROSTER_CACHE = new Map();
 
 function formatYmd(offsetDays = 0) {
   const d = new Date(Date.now() + offsetDays * 86400000);
@@ -129,8 +130,8 @@ function isHit(actual, target, dir) {
 
 function parseStatValue(groupName, labels, rawStats, sport) {
   const stats = { pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0 };
-  const normLabels = (labels || []).map(x => String(x).toLowerCase());
-  const grp = String(groupName || "").toLowerCase();
+  const normLabels = (labels || []).map(x => String(x).toLowerCase().trim());
+  const grp = String(groupName || "").toLowerCase().trim();
 
   (rawStats || []).forEach((val, idx) => {
     const lbl = normLabels[idx] || "";
@@ -138,10 +139,10 @@ function parseStatValue(groupName, labels, rawStats, sport) {
     if (Number.isNaN(num)) return;
 
     if (sport === "NBA") {
-      if (lbl === "pts") stats.pts = num;
-      else if (lbl === "reb") stats.reb = num;
-      else if (lbl === "ast") stats.ast = num;
-      else if (lbl === "3pm" || lbl === "fg3m") stats.tpm = num;
+      if (lbl === "pts" || lbl === "points") stats.pts = num;
+      else if (lbl === "reb" || lbl === "rebounds") stats.reb = num;
+      else if (lbl === "ast" || lbl === "assists") stats.ast = num;
+      else if (lbl === "3pm" || lbl === "fg3m" || lbl === "3pt") stats.tpm = num;
     } else if (sport === "NFL") {
       if ((lbl === "yds" || lbl === "pass yds" || lbl === "passing yards" || lbl.includes("yd")) && (grp.includes("pass") || lbl.includes("pass"))) {
         stats.passYds = Math.max(stats.passYds, num);
@@ -157,41 +158,80 @@ function parseStatValue(groupName, labels, rawStats, sport) {
   return stats;
 }
 
-async function fetchBoxscore(sport, eventId, homeTeam, awayTeam) {
-  const path = sport === "NBA" ? "basketball/nba/summary" : "football/nfl/summary";
+async function fetchTeamRoster(sport, teamId, teamName, oppName) {
+  if (!teamId) return [];
+  const cacheKey = `${sport}:${teamId}`;
+  if (ROSTER_CACHE.has(cacheKey)) {
+    return ROSTER_CACHE.get(cacheKey).map(p => ({ ...p, opp: oppName }));
+  }
+
+  const base = sport === "NBA" ? "basketball/nba/teams" : "football/nfl/teams";
   try {
-    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}?event=${eventId}`, { cache: "no-store" });
+    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${base}/${teamId}?enable=roster`, { cache: "no-store" });
     if (!res.ok) return [];
     const data = await res.json();
-    const map = new Map();
-
-    for (const block of (data.boxscore?.players || [])) {
-      const teamName = block.team?.displayName || "Unknown";
-      const oppName = teamName === homeTeam ? awayTeam : homeTeam;
-      for (const grp of (block.statistics || [])) {
-        const grpName = grp.name || grp.type || "";
-        const labels = grp.labels || [];
-        for (const ath of (grp.athletes || [])) {
-          const athleteId = ath.athlete?.id;
-          const name = ath.athlete?.displayName;
-          if (!name) continue;
-          const key = `${eventId}_${athleteId || name}`;
-          const parsed = parseStatValue(grpName, labels, ath.stats || [], sport);
-          const cur = map.get(key) || {
-            key, athleteId, name, team: teamName, opp: oppName,
-            pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
-          };
-          for (const k of Object.keys(parsed)) {
-            if (parsed[k] > cur[k]) cur[k] = parsed[k];
-          }
-          map.set(key, cur);
-        }
-      }
-    }
-    return Array.from(map.values());
+    const athletes = data.team?.athletes || [];
+    const list = athletes.slice(0, 14).map(ath => ({
+      key: `roster_${teamId}_${ath.id || ath.displayName}`,
+      athleteId: ath.id,
+      name: ath.displayName || ath.fullName || "Unknown",
+      team: teamName,
+      opp: oppName,
+      pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
+    }));
+    ROSTER_CACHE.set(cacheKey, list);
+    return list;
   } catch {
     return [];
   }
+}
+
+async function fetchGamePlayers(sport, eventId, homeMeta, awayMeta) {
+  const path = sport === "NBA" ? "basketball/nba/summary" : "football/nfl/summary";
+  const map = new Map();
+
+  try {
+    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}?event=${eventId}`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      for (const block of (data.boxscore?.players || [])) {
+        const teamName = block.team?.displayName || "Unknown";
+        const oppName = teamName === homeMeta.name ? awayMeta.name : homeMeta.name;
+        for (const grp of (block.statistics || [])) {
+          const grpName = grp.name || grp.type || "";
+          const labels = grp.labels || [];
+          for (const ath of (grp.athletes || [])) {
+            const athleteId = ath.athlete?.id;
+            const name = ath.athlete?.displayName || ath.athlete?.fullName;
+            if (!name) continue;
+            const key = `${eventId}_${athleteId || name}`;
+            const parsed = parseStatValue(grpName, labels, ath.stats || [], sport);
+            const cur = map.get(key) || {
+              key, athleteId, name, team: teamName, opp: oppName,
+              pts: 0, reb: 0, ast: 0, tpm: 0, passYds: 0, recYds: 0, rushYds: 0
+            };
+            for (const k of Object.keys(parsed)) {
+              if (parsed[k] > cur[k]) cur[k] = parsed[k];
+            }
+            map.set(key, cur);
+          }
+        }
+      }
+    }
+  } catch {
+    // fallback below
+  }
+
+  if (map.size > 0) {
+    return Array.from(map.values());
+  }
+
+  // Fallback to active team rosters so pre-game / unpopulated boxscores still show players
+  const [awayRoster, homeRoster] = await Promise.all([
+    fetchTeamRoster(sport, awayMeta.id, awayMeta.name, homeMeta.name),
+    fetchTeamRoster(sport, homeMeta.id, homeMeta.name, awayMeta.name)
+  ]);
+  return [...awayRoster, ...homeRoster];
 }
 
 async function fetchPlayerGameLog(sport, athleteId) {
@@ -199,10 +239,10 @@ async function fetchPlayerGameLog(sport, athleteId) {
   const cacheKey = `${sport}:${athleteId}`;
   if (GAMELOG_CACHE.has(cacheKey)) return GAMELOG_CACHE.get(cacheKey);
 
-  const leaguePath = sport === "NBA" ? "nba" : "nfl";
+  const sportPath = sport === "NBA" ? "basketball/nba" : "football/nfl";
   const urls = [
-    `https://site.web.api.espn.com/apis/common/v3/sports/${sport === "NBA" ? "basketball" : "football"}/${leaguePath}/athletes/${athleteId}/gamelog`,
-    `https://site.api.espn.com/apis/site/v2/sports/${sport === "NBA" ? "basketball" : "football"}/${leaguePath}/athletes/${athleteId}/gamelog`
+    `https://site.web.api.espn.com/apis/common/v3/sports/${sportPath}/athletes/${athleteId}/gamelog`,
+    `https://site.api.espn.com/apis/site/v2/sports/${sportPath}/athletes/${athleteId}/gamelog`
   ];
 
   for (const url of urls) {
@@ -210,12 +250,11 @@ async function fetchPlayerGameLog(sport, athleteId) {
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) continue;
       const json = await res.json();
-      const labels = (json.labels || json.names || []).map(x => String(x).toLowerCase());
+      const labels = (json.labels || json.names || []).map(x => String(x).toLowerCase().trim());
       const eventsMap = json.events || {};
       const entries = [];
 
-      const seasonTypes = json.seasonTypes || [];
-      for (const st of seasonTypes) {
+      for (const st of (json.seasonTypes || [])) {
         for (const cat of (st.categories || [])) {
           for (const evItem of (cat.events || [])) {
             const evId = String(evItem.eventId || evItem.id || "");
@@ -229,10 +268,10 @@ async function fetchPlayerGameLog(sport, athleteId) {
               const num = parseFloat(String(v).split("-")[0]);
               if (Number.isNaN(num)) return;
               if (sport === "NBA") {
-                if (lbl === "pts") rowStats.pts = num;
-                else if (lbl === "reb") rowStats.reb = num;
-                else if (lbl === "ast") rowStats.ast = num;
-                else if (lbl === "3pm" || lbl === "fg3m") rowStats.tpm = num;
+                if (lbl === "pts" || lbl === "points") rowStats.pts = num;
+                else if (lbl === "reb" || lbl === "rebounds") rowStats.reb = num;
+                else if (lbl === "ast" || lbl === "assists") rowStats.ast = num;
+                else if (lbl === "3pm" || lbl === "fg3m" || lbl === "3pt") rowStats.tpm = num;
               } else {
                 if (lbl === "pass yds" || lbl === "yds" || lbl.includes("pass")) rowStats.passYds = Math.max(rowStats.passYds, num);
                 if (lbl === "rec yds" || lbl.includes("rec")) rowStats.recYds = Math.max(rowStats.recYds, num);
@@ -264,8 +303,8 @@ async function fetchPlayerGameLog(sport, athleteId) {
 
 function getTargetDates(mode) {
   if (mode === "DEFAULT") return [null];
-  if (mode === "3DAY") return [formatYmd(-1), formatYmd(0), formatYmd(1)];
-  return [formatYmd(0)];
+  if (mode === "TODAY") return [formatYmd(0)];
+  return [formatYmd(-1), formatYmd(0), formatYmd(1)];
 }
 
 async function syncAll() {
@@ -296,24 +335,26 @@ async function syncAll() {
 
     const home = competitors.find(c => c.homeAway === "home") || competitors[0];
     const away = competitors.find(c => c.homeAway === "away") || competitors[1];
-    const homeName = home.team?.displayName || "Home";
-    const awayName = away.team?.displayName || "Away";
+    const homeMeta = { id: home.team?.id || "", name: home.team?.displayName || "Home" };
+    const awayMeta = { id: away.team?.id || "", name: away.team?.displayName || "Away" };
+
     const stType = comp.status?.type || {};
     const isFinal = Boolean(stType.completed) || stType.name === "STATUS_FINAL";
     const isLive = stType.state === "in" && !isFinal;
     const phase = isFinal ? "FINAL" : (isLive ? "LIVE" : "PRE");
     const statusText = stType.shortDetail || "Scheduled";
     const scoreText = (isLive || isFinal) ? `${away.score ?? 0} - ${home.score ?? 0}` : statusText;
-    const players = (isLive || isFinal) ? await fetchBoxscore(sport, ev.id, homeName, awayName) : [];
 
     games.push({
       gameId: String(ev.id),
       sport,
-      matchup: `${awayName} @ ${homeName}`,
+      matchup: `${awayMeta.name} @ ${homeMeta.name}`,
+      homeMeta,
+      awayMeta,
       phase,
       statusText,
       scoreText,
-      players
+      players: null
     });
   }
 
@@ -333,10 +374,11 @@ async function syncAll() {
 function renderPlayerChips() {
   const box = document.getElementById("playerSuggestions");
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
+  const selGame = SLATE.games.find(g => g.gameId === SELECTED_GAME_ID);
   const names = Array.from(new Set(
-    SLATE.games.flatMap(g => (g.players || []).map(p => p.name)).filter(Boolean)
+    (selGame?.players || []).map(p => p.name).filter(Boolean)
   ));
-  const matches = (q ? names.filter(n => n.toLowerCase().includes(q)) : names).slice(0, 12);
+  const matches = (q ? names.filter(n => n.toLowerCase().includes(q)) : names).slice(0, 14);
 
   if (!matches.length && !q) {
     box.innerHTML = "";
@@ -350,29 +392,26 @@ function renderPlayerChips() {
 
   box.innerHTML = chips.length
     ? `<span class="meta" style="margin-right:4px;">Tap Player:</span>${chips.join("")}`
-    : `<span class="meta">No matching player names found.</span>`;
+    : `<span class="meta">No matching player names in this game.</span>`;
 
   box.querySelectorAll(".chip[data-player]").forEach(btn => {
     btn.addEventListener("click", () => {
       document.getElementById("searchBox").value = btn.dataset.player;
-      render();
       renderSelectedGameDetails();
     });
   });
   document.getElementById("clearChip")?.addEventListener("click", () => {
     document.getElementById("searchBox").value = "";
-    render();
     renderSelectedGameDetails();
   });
 }
 
 function render() {
-  renderPlayerChips();
   const lg = document.getElementById("leagueFilter").value;
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
 
   document.getElementById("banner").textContent =
-    `Synced: ${SLATE.updatedAt || "pending"} · Games: ${SLATE.games.length} · Click a game card to inspect players`;
+    `Synced: ${SLATE.updatedAt || "pending"} · Games: ${SLATE.games.length} · Click any game card to load its players`;
 
   const visibleGames = SLATE.games.filter(g =>
     (lg === "ALL" || g.sport === lg) &&
@@ -385,11 +424,10 @@ function render() {
 
   document.getElementById("slateBox").innerHTML = visibleGames.map(g => {
     const activeCls = g.gameId === SELECTED_GAME_ID ? "selected" : "";
-    const pCount = (g.players || []).length;
     return `
       <div class="game-card ${activeCls}" data-gid="${g.gameId}">
         <div><strong>[${g.sport}] ${g.matchup}</strong></div>
-        <div class="meta">${g.scoreText} · ${g.phase}${pCount ? ` · ${pCount} players` : ""}</div>
+        <div class="meta">${g.scoreText} · ${g.phase}</div>
       </div>
     `;
   }).join("") || "<div class='meta'>No games found for this filter.</div>";
@@ -411,6 +449,7 @@ async function renderSelectedGameDetails() {
   if (!game) {
     headerEl.innerHTML = "<strong>No game selected.</strong>";
     listEl.innerHTML = "";
+    renderPlayerChips();
     return;
   }
 
@@ -420,17 +459,22 @@ async function renderSelectedGameDetails() {
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
 
   headerEl.innerHTML = `<strong>[${game.sport}] ${game.matchup}</strong> <span class="meta">· ${game.scoreText} (${game.phase}) · Line: ${dir.toUpperCase()} ${target} ${stat.toUpperCase()}</span>`;
+  listEl.innerHTML = `<div class="meta" style="margin-top:8px;">Loading players, game logs & implied odds...</div>`;
+
+  if (!game.players) {
+    game.players = await fetchGamePlayers(game.sport, game.gameId, game.homeMeta, game.awayMeta);
+  }
+
+  renderPlayerChips();
 
   const players = (game.players || []).filter(p =>
     !q || p.name.toLowerCase().includes(q) || p.team.toLowerCase().includes(q)
   );
 
   if (!players.length) {
-    listEl.innerHTML = `<div class="meta" style="margin-top:8px;">${game.statusText} — boxscore players appear once the game starts.</div>`;
+    listEl.innerHTML = `<div class="meta" style="margin-top:8px;">No players found for this game yet.</div>`;
     return;
   }
-
-  listEl.innerHTML = `<div class="meta" style="margin-top:8px;">Loading every-game hit logs & implied odds...</div>`;
 
   const enriched = await Promise.all(players.map(async p => {
     const logs = await fetchPlayerGameLog(game.sport, p.athleteId);
