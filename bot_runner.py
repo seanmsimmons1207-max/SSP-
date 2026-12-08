@@ -9,6 +9,7 @@ import requests
 STATE_FILE = "learning_state.json"
 LIVE_DATA_FILE = "live_edges.json"
 PREGAME_WINDOW_SEC = 5 * 60
+
 DEFAULT_PROP_LINES = {
     "pts": 20.0,
     "reb": 6.0,
@@ -56,7 +57,7 @@ def load_state():
         "weights": default_weights,
         "peer_lessons": [
             "Check late scratch/questionable tags inside the 5-minute pre-game window.",
-            "Separate confirmed OUT/ruled-out tags from questionable/day-to-day news.",
+            "Weight named roster/player injury tags higher than generic team headlines.",
             "Tune weights from Brier error and closing probability delta rather than short-term streaks.",
         ],
         "history": [],
@@ -85,8 +86,8 @@ def load_previous_games():
     return {}
 
 
-def fetch_headlines(feed_map, limit_per_feed=10):
-    headers = {"User-Agent": "SSP-OddsBot/4.0"}
+def fetch_headlines(feed_map, limit_per_feed=12):
+    headers = {"User-Agent": "SSP-OddsBot-Final/1.0"}
     headlines = []
     seen = set()
     health = {}
@@ -112,11 +113,31 @@ def fetch_headlines(feed_map, limit_per_feed=10):
     return headlines, health
 
 
-def score_text_signals(team_name, headlines):
+def fetch_roster_names(sport, team_id):
+    if not team_id:
+        return []
+    path = "basketball/nba/teams" if sport == "NBA" else "football/nfl/teams"
+    url = f"https://site.api.espn.com/apis/site/v2/sports/{path}/{team_id}?enable=roster"
+    try:
+        res = requests.get(url, timeout=10)
+        if res.status_code != 200:
+            return []
+        team_data = res.json().get("team", {})
+        names = []
+        for ath in team_data.get("athletes", []):
+            full_name = (ath.get("displayName") or ath.get("fullName") or "").strip()
+            if full_name:
+                names.append(full_name)
+        return names
+    except Exception:
+        return []
+
+
+def score_signals(team_name, roster_names, headlines):
     words = [w.lower() for w in team_name.split() if len(w) > 3]
     hard_out_terms = [
         "ruled out", "out for", "season-ending", "torn", "surgery",
-        "suspended", "will not play", "dnp", "inactive"
+        "suspended", "will not play", "dnp", "inactive", "benched"
     ]
     soft_doubt_terms = [
         "doubtful", "questionable", "day-to-day", "ankle",
@@ -127,26 +148,38 @@ def score_text_signals(team_name, headlines):
     injury_penalty = 0.0
     sentiment_delta = 0.0
     notes = []
+    flagged_players = []
 
     for h in headlines:
         title = h["title"]
         low = title.lower()
-        if any(k in low for k in words):
+        team_match = any(k in low for k in words)
+        matched_roster = [
+            p_name for p_name in roster_names
+            if len(p_name) > 4 and p_name.lower() in low
+        ]
+
+        if team_match or matched_roster:
             notes.append(title)
+            player_mult = 1.35 if matched_roster else 1.0
+            if matched_roster:
+                flagged_players.extend(matched_roster[:2])
+
             if any(t in low for t in hard_out_terms):
-                injury_penalty += 0.035
-                sentiment_delta -= 0.5
+                injury_penalty += 0.035 * player_mult
+                sentiment_delta -= 0.5 * player_mult
             elif any(t in low for t in soft_doubt_terms):
-                injury_penalty += 0.015
-                sentiment_delta -= 0.25
+                injury_penalty += 0.015 * player_mult
+                sentiment_delta -= 0.25 * player_mult
             if any(t in low for t in boost_terms):
-                injury_penalty = max(0.0, injury_penalty - 0.020)
-                sentiment_delta += 0.3
+                injury_penalty = max(0.0, injury_penalty - 0.020 * player_mult)
+                sentiment_delta += 0.3 * player_mult
 
     return {
-        "injury_penalty": min(0.14, round(injury_penalty, 4)),
-        "sentiment_score": round(max(-2.0, min(2.0, sentiment_delta)), 3),
+        "injury_penalty": min(0.16, round(injury_penalty, 4)),
+        "sentiment_score": round(max(-2.5, min(2.5, sentiment_delta)), 3),
         "notes": notes[:3],
+        "flagged_players": list(dict.fromkeys(flagged_players))[:4],
     }
 
 
@@ -256,9 +289,15 @@ def american_to_prob(ml):
     return (-ml / (-ml + 100.0)) if ml < 0 else (100.0 / (ml + 100.0))
 
 
-def extract_team_metrics(competitor, headlines, sport):
+def extract_team_metrics(competitor, headlines, sport, roster_cache):
     team_obj = competitor.get("team", {})
+    team_id = str(team_obj.get("id") or "")
     name = team_obj.get("displayName", "Unknown")
+
+    if team_id and team_id not in roster_cache:
+        roster_cache[team_id] = fetch_roster_names(sport, team_id)
+    roster_names = roster_cache.get(team_id, [])
+
     win_pct = 0.50
     for rec in competitor.get("records", []):
         if rec.get("type") == "total" and rec.get("summary"):
@@ -300,7 +339,7 @@ def extract_team_metrics(competitor, headlines, sport):
         elif rest_days >= 2:
             rest_adj = 0.25
 
-    sig = score_text_signals(name, headlines)
+    sig = score_signals(name, roster_names, headlines)
     return {
         "name": name,
         "win_pct": round(win_pct, 3),
@@ -312,11 +351,11 @@ def extract_team_metrics(competitor, headlines, sport):
         "injury_penalty": sig["injury_penalty"],
         "sentiment_score": sig["sentiment_score"],
         "notes": sig["notes"],
+        "flagged_players": sig["flagged_players"],
     }
 
 
 def estimate_game_progress(status_type, sport):
-    """Returns approximate fraction of game completed (0.0 to 1.0) for live pace math."""
     state_name = status_type.get("state", "pre")
     if state_name == "post" or status_type.get("completed"):
         return 1.0
@@ -355,14 +394,12 @@ def calculate_edge(home_m, away_m, raw_h, raw_a, weights, sport):
     logit_shift = def_signal + form_signal + rest_signal + inj_signal + sent_signal + weights["home_court"]
     model_home = max(0.05, min(0.95, 1.0 / (1.0 + math.exp(-logit_shift * 4.0))))
     edge_pct = round((model_home - fair_home) * 100.0, 2)
-    clv_delta_pct = round((fair_home - 0.50) * 100.0, 2)
     q_kelly = max(0.0, round(((model_home - (1.0 - model_home)) / 1.0) * 25.0, 2))
 
     return {
         "model_prob_home": round(model_home * 100.0, 1),
         "fair_market_prob_home": round(fair_home * 100.0, 1),
         "edge_pct": edge_pct,
-        "clv_delta_pct": clv_delta_pct,
         "quarter_kelly_stake_pct": q_kelly,
         "signals": {
             "def": round(def_signal, 4),
@@ -384,7 +421,7 @@ def assign_tier(edge_pct, model_prob, note_count):
     return "Pass"
 
 
-def record_settled_props(game_id, sport, matchup, players, state):
+def record_settled_props(game_id, sport, matchup, tier, players, state):
     settled_ids = set(state.get("settled_prop_game_ids", []))
     if game_id in settled_ids or not players:
         return
@@ -403,6 +440,7 @@ def record_settled_props(game_id, sport, matchup, players, state):
                 "gameId": game_id,
                 "sport": sport,
                 "matchup": matchup,
+                "tier": tier,
                 "player": p.get("name"),
                 "stat": k,
                 "line": line,
@@ -411,9 +449,32 @@ def record_settled_props(game_id, sport, matchup, players, state):
             })
 
     if new_entries:
-        state["prop_hit_log"] = (state.get("prop_hit_log", []) + new_entries)[-500:]
+        state["prop_hit_log"] = (state.get("prop_hit_log", []) + new_entries)[-600:]
         settled_ids.add(game_id)
         state["settled_prop_game_ids"] = list(settled_ids)[-300:]
+
+
+def summarize_prop_breakdowns(prop_log):
+    by_stat = {}
+    by_tier = {}
+    for item in prop_log:
+        st = item.get("stat", "unknown")
+        tr = item.get("tier", "Pass")
+        hit = 1 if item.get("hit") else 0
+
+        s_rec = by_stat.setdefault(st, {"hits": 0, "total": 0})
+        s_rec["hits"] += hit
+        s_rec["total"] += 1
+
+        t_rec = by_tier.setdefault(tr, {"hits": 0, "total": 0})
+        t_rec["hits"] += hit
+        t_rec["total"] += 1
+
+    for bucket in (by_stat, by_tier):
+        for _, rec in bucket.items():
+            rec["hit_rate_pct"] = round((rec["hits"] / rec["total"]) * 100.0, 1) if rec["total"] else 0.0
+
+    return {"by_stat": by_stat, "by_tier": by_tier}
 
 
 def main():
@@ -421,6 +482,7 @@ def main():
     existing_games = load_previous_games()
     headlines, feed_health = fetch_headlines(NEWS_AND_SOCIAL_FEEDS)
 
+    roster_cache = {}
     completed_outcomes = {}
     plays = []
     pregame_alerts = []
@@ -444,8 +506,8 @@ def main():
 
             home = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
             away = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
-            home_m = extract_team_metrics(home, headlines, sport)
-            away_m = extract_team_metrics(away, headlines, sport)
+            home_m = extract_team_metrics(home, headlines, sport, roster_cache)
+            away_m = extract_team_metrics(away, headlines, sport, roster_cache)
             matchup = f"{away_m['name']} @ {home_m['name']}"
 
             status_type = comp.get("status", {}).get("type", {})
@@ -467,6 +529,14 @@ def main():
                 except ValueError:
                     pass
 
+            odds = (comp.get("odds") or [{}])[0]
+            raw_h = american_to_prob(odds.get("homeTeamOdds", {}).get("moneyLine"))
+            raw_a = american_to_prob(odds.get("awayTeamOdds", {}).get("moneyLine"))
+            calc = calculate_edge(home_m, away_m, raw_h, raw_a, state["weights"], sport)
+            notes = home_m["notes"] + away_m["notes"]
+            flagged = home_m["flagged_players"] + away_m["flagged_players"]
+            tier = assign_tier(calc["edge_pct"], calc["model_prob_home"], len(notes))
+
             if is_live or is_final:
                 fresh_players = fetch_boxscore_players(sport, ev_id)
                 prev_players = existing_games.get(ev_id, {}).get("players", [])
@@ -475,6 +545,7 @@ def main():
                     "gameId": ev_id,
                     "sport": sport,
                     "matchup": matchup,
+                    "tier": tier,
                     "phase": "FINAL" if is_final else "LIVE",
                     "progress": progress,
                     "statusText": status_type.get("shortDetail", "In Progress" if is_live else "Final"),
@@ -482,14 +553,7 @@ def main():
                     "players": players,
                 }
                 if is_final:
-                    record_settled_props(ev_id, sport, matchup, players, state)
-
-            odds = (comp.get("odds") or [{}])[0]
-            raw_h = american_to_prob(odds.get("homeTeamOdds", {}).get("moneyLine"))
-            raw_a = american_to_prob(odds.get("awayTeamOdds", {}).get("moneyLine"))
-            calc = calculate_edge(home_m, away_m, raw_h, raw_a, state["weights"], sport)
-            notes = home_m["notes"] + away_m["notes"]
-            tier = assign_tier(calc["edge_pct"], calc["model_prob_home"], len(notes))
+                    record_settled_props(ev_id, sport, matchup, tier, players, state)
 
             plays.append({
                 "gameId": ev_id,
@@ -507,6 +571,7 @@ def main():
                 "away_def_rating": away_m["def_rating"],
                 "home_injury_penalty": home_m["injury_penalty"],
                 "away_injury_penalty": away_m["injury_penalty"],
+                "flagged_players": flagged[:4],
                 "research_headlines": notes[:4],
             })
 
@@ -549,7 +614,6 @@ def main():
         item["brier"] = round(brier, 4)
         settled_now += 1
 
-        # Multi-factor bounded weight updates
         lr = 0.0025
         w["home_court"] = round(max(0.0, min(0.06, w["home_court"] + lr * err)), 5)
         w["def_weight"] = round(max(0.005, min(0.04, w["def_weight"] + lr * abs(err) * 0.4)), 5)
@@ -563,6 +627,7 @@ def main():
 
     prop_log = state.get("prop_hit_log", [])
     prop_hit_rate = round((sum(1 for x in prop_log if x.get("hit")) / len(prop_log)) * 100.0, 1) if prop_log else None
+    prop_breakdowns = summarize_prop_breakdowns(prop_log)
 
     if settled_now > 0:
         prop_part = f" · Prop Hit Rate={prop_hit_rate}%" if prop_hit_rate is not None else ""
@@ -591,6 +656,8 @@ def main():
             "rolling_30g_brier": rolling_brier,
             "settled_props_tracked": len(prop_log),
             "overall_prop_hit_rate_pct": prop_hit_rate,
+            "by_stat": prop_breakdowns["by_stat"],
+            "by_tier": prop_breakdowns["by_tier"],
         },
         "active_weights": state["weights"],
         "peer_lessons": state["peer_lessons"][-5:],
