@@ -104,15 +104,20 @@ function renderAll() {
   const target = parseFloat(document.getElementById("targetVal").value) || 0;
   const q = document.getElementById("searchBox").value.trim().toLowerCase();
 
+  const cal = DATA.calibration || {};
+  const calText = cal.rolling_30g_mae !== null && cal.rolling_30g_mae !== undefined
+    ? ` · 30G MAE: ${cal.rolling_30g_mae} | Brier: ${cal.rolling_30g_brier}`
+    : "";
+
   document.getElementById("banner").textContent =
-    `Last Bot Commit: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0} · Pre-game alerts: ${(DATA.pregame_window_matches || []).join(", ") || "none"}`;
+    `Last Bot Commit: ${DATA.updated_at_utc || "pending"} · Headlines: ${DATA.research_items_scanned || 0}${calText} · Pre-game: ${(DATA.pregame_window_matches || []).join(", ") || "none"}`;
 
   const plays = (DATA.plays || []).filter(p => (lg === "ALL" || p.sport === lg) && (!q || p.matchup.toLowerCase().includes(q)));
   document.getElementById("edgesBox").innerHTML = plays.map(p => `
     <div class="card">
       <div><strong>[${p.sport}] ${p.matchup}</strong> <span class="meta">(${p.status})</span></div>
       <div class="meta">Model: ${p.model_home_win_pct}% | Fair Mkt: ${p.fair_market_home_win_pct}% | Edge: <strong>${p.edge_pct}%</strong> | Tier: <strong>${p.tier}</strong></div>
-      <div class="meta">Def Proxy: ${p.away_def_proxy} vs ${p.home_def_proxy} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
+      <div class="meta">Def Rating: ${p.away_def_rating} vs ${p.home_def_rating} | Inj Pen: ${p.away_injury_penalty} / ${p.home_injury_penalty}</div>
     </div>
   `).join("") || "<div class='card meta'>No games in filter.</div>";
 
